@@ -1370,6 +1370,114 @@ app.get('/api/parent/:learnerId', requireRole('parent', 'admin'), (req, res) => 
   }
 });
 
+// ===== QUIZ ENDPOINTS =====
+app.get(
+  '/api/quiz/questions',
+  requireRole('learner', 'parent', 'admin', 'office', 'instructor'),
+  (req, res) => {
+    try {
+      const count = Math.max(1, Math.min(20, parseInt(req.query.count, 10) || 5));
+      const rows = db
+        .prepare('SELECT * FROM quiz_questions ORDER BY RANDOM() LIMIT ?')
+        .all(count);
+      const questions = rows.map((q) => ({
+        ...q,
+        options: safeJsonParse(q.options, []),
+      }));
+      res.json(questions);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
+
+app.post('/api/quiz/submit', requireRole('learner'), (req, res) => {
+  try {
+    const { answers } = req.body || {};
+    if (!Array.isArray(answers) || answers.length === 0) {
+      return res.status(400).json({ error: 'answers array is required and cannot be empty' });
+    }
+
+    const questionIds = answers.map((a) => a.questionId);
+    const placeholders = questionIds.map(() => '?').join(',');
+    const questions = db
+      .prepare(`SELECT * FROM quiz_questions WHERE id IN (${placeholders})`)
+      .all(...questionIds);
+
+    let correct = 0;
+    const results = answers.map((a) => {
+      const q = questions.find((item) => item.id === Number(a.questionId));
+      const isCorrect = Boolean(q && q.correct_answer === a.selectedOption);
+      if (isCorrect) correct += 1;
+      return {
+        questionId: a.questionId,
+        selected: a.selectedOption,
+        correct: isCorrect,
+        correctAnswer: q?.correct_answer ?? null,
+      };
+    });
+
+    const learnerId = req.user.learnerId;
+    const score = Math.round((correct / answers.length) * 100);
+    const quizId = makeId('QZ');
+
+    db.prepare(
+      `INSERT INTO quiz_records (id, learner_id, quiz_date, questions_correct, total_questions, score_percentage, created_at)
+       VALUES (?, ?, date('now'), ?, ?, ?, datetime('now'))`
+    ).run(quizId, learnerId, correct, answers.length, score);
+
+    // Check readiness: 3+ quizzes with avg >= 75%
+    const recent = db
+      .prepare(
+        'SELECT score_percentage FROM quiz_records WHERE learner_id = ? ORDER BY quiz_date DESC, created_at DESC LIMIT 5'
+      )
+      .all(learnerId);
+    const avg = recent.reduce((s, r) => s + r.score_percentage, 0) / (recent.length || 1);
+    const ready = recent.length >= 3 && avg >= 75;
+
+    res.json({
+      quizId,
+      score,
+      correct,
+      total: answers.length,
+      results,
+      readyForTest: ready,
+      avgScore: Math.round(avg),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Express 5 does not allow `:learnerId?`; register both paths explicitly
+app.get(
+  ['/api/quiz/history', '/api/quiz/history/:learnerId'],
+  requireRole('learner', 'parent', 'instructor', 'admin', 'office'),
+  (req, res) => {
+    try {
+      const learnerId = req.params.learnerId || req.user.learnerId;
+      if (!learnerId) {
+        return res.status(400).json({ error: 'learnerId is required' });
+      }
+      if (
+        (req.user.role === 'learner' || req.user.role === 'parent') &&
+        req.user.learnerId &&
+        req.user.learnerId !== learnerId
+      ) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const history = db
+        .prepare(
+          'SELECT * FROM quiz_records WHERE learner_id = ? ORDER BY quiz_date DESC, created_at DESC LIMIT 10'
+        )
+        .all(learnerId);
+      res.json(history);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+);
+
 // ===== HEALTH CHECK =====
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: now() }));
 

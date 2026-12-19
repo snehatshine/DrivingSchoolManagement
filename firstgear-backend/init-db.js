@@ -172,6 +172,16 @@ function createSchema(db) {
       FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE CASCADE
     );
 
+    -- Quiz Questions
+    CREATE TABLE IF NOT EXISTS quiz_questions (
+      id INTEGER PRIMARY KEY,
+      question TEXT NOT NULL,
+      options TEXT NOT NULL, -- JSON array of 4 strings
+      correct_answer TEXT NOT NULL,
+      sign_id INTEGER,
+      image_path TEXT
+    );
+
     -- Quiz Records
     CREATE TABLE IF NOT EXISTS quiz_records (
       id TEXT PRIMARY KEY,
@@ -511,9 +521,109 @@ function seedRoleFeatureData(db) {
   tx();
 }
 
+function seedQuizQuestions(db) {
+  const questions = [
+    {
+      id: 1,
+      question: 'What does a red circular sign with a white horizontal bar mean?',
+      options: ['Stop', 'No Entry', 'Give Way', 'Speed Limit'],
+      correct_answer: 'No Entry',
+      sign_id: 1,
+      image_path: '/signs/no_entry.svg',
+    },
+    {
+      id: 2,
+      question: 'What is the minimum age to learn riding a two-wheeler without gear?',
+      options: ['14 years', '16 years', '18 years', '20 years'],
+      correct_answer: '16 years',
+      sign_id: null,
+      image_path: null,
+    },
+    {
+      id: 3,
+      question: 'What does a blue circular sign with a white arrow pointing right indicate?',
+      options: ['Turn right only', 'Keep right', 'One way', 'No left turn'],
+      correct_answer: 'Keep right',
+      sign_id: null,
+      image_path: null,
+    },
+    {
+      id: 4,
+      question: 'What does a triangular sign with a red border and black exclamation mark mean?',
+      options: ['Danger', 'Caution', 'Stop', 'No entry'],
+      correct_answer: 'Caution',
+      sign_id: null,
+      image_path: null,
+    },
+    {
+      id: 5,
+      question: 'What is the maximum speed limit in a school zone?',
+      options: ['20 km/h', '25 km/h', '30 km/h', '40 km/h'],
+      correct_answer: '25 km/h',
+      sign_id: 7,
+      image_path: '/signs/school.svg',
+    },
+    {
+      id: 6,
+      question: 'What must you do at an octagonal red STOP sign?',
+      options: ['Slow down and honk', 'Come to a complete stop', 'Accelerate through', 'Turn left only'],
+      correct_answer: 'Come to a complete stop',
+      sign_id: 3,
+      image_path: '/signs/stop.svg',
+    },
+    {
+      id: 7,
+      question: 'What does an inverted red-bordered white triangle road sign mean?',
+      options: ['No Parking', 'Give Way', 'One Way', 'Roundabout'],
+      correct_answer: 'Give Way',
+      sign_id: 4,
+      image_path: '/signs/give_way.svg',
+    },
+    {
+      id: 8,
+      question: 'What does a red circular sign showing "40" mean?',
+      options: ['Minimum speed 40 km/h', 'Recommended speed 40 km/h', 'Maximum speed 40 km/h', 'Route number 40'],
+      correct_answer: 'Maximum speed 40 km/h',
+      sign_id: 2,
+      image_path: '/signs/speed_40.svg',
+    },
+    {
+      id: 9,
+      question: 'At a roundabout, which traffic has the right of way?',
+      options: ['Traffic approaching from the left', 'Traffic already in the roundabout from the right', 'Two-wheelers only', 'Whichever vehicle honks first'],
+      correct_answer: 'Traffic already in the roundabout from the right',
+      sign_id: 8,
+      image_path: '/signs/roundabout.svg',
+    },
+    {
+      id: 10,
+      question: 'What should you do when approaching a zebra / pedestrian crossing?',
+      options: ['Speed up to pass quickly', 'Honk continuously', 'Slow down and let pedestrians cross', 'Stop on top of the stripes'],
+      correct_answer: 'Slow down and let pedestrians cross',
+      sign_id: 6,
+      image_path: '/signs/pedestrian.svg',
+    },
+  ];
+
+  const insertQuestion = db.prepare(`
+    INSERT OR IGNORE INTO quiz_questions (id, question, options, correct_answer, sign_id, image_path)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const tx = db.transaction(() => {
+    for (const q of questions) {
+      insertQuestion.run(q.id, q.question, JSON.stringify(q.options), q.correct_answer, q.sign_id, q.image_path);
+    }
+  });
+  tx();
+}
+
 function initDatabase(db, { forceSeed = false } = {}) {
   createSchema(db);
   seedCourses(db);
+  const questionCount = db.prepare('SELECT COUNT(*) as count FROM quiz_questions').get().count;
+  if (forceSeed || questionCount === 0) {
+    seedQuizQuestions(db);
+  }
   const learnerCount = db.prepare('SELECT COUNT(*) as count FROM learners').get().count;
   const instructorCount = db.prepare('SELECT COUNT(*) as count FROM instructors').get().count;
   if (forceSeed || (learnerCount === 0 && instructorCount === 0)) {

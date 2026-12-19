@@ -32,7 +32,7 @@ FirstGear Driving School in Pune trains about 120 new learners every month with 
 
 ---
 
-## 3. main Innovations
+## 3. Main Innovations
 
 - **DriveSense:** Smartphone sensors give live driving feedback and an objective Driving Score — no extra hardware needed.
 - **Smart Reschedule Engine:** Automatically reshuffles lessons when an instructor is absent or a vehicle breaks down.
@@ -44,21 +44,21 @@ FirstGear Driving School in Pune trains about 120 new learners every month with 
 
 ## 4. Technology Stack
 
-- **Frontend:** React with Tailwind CSS — responsive dashboard for phones and desktops
-- **Backend:** Node.js (Express) or Python (FastAPI) — REST API for scheduling, notifications, and reports
-- **Database:** PostgreSQL — learners, instructors, vehicles, courses, bookings, payments, licence records
+- **Frontend:** React with Tailwind CSS — responsive dashboard for phones and desktops (`frontend/`)
+- **Backend:** Node.js (Express 5) — REST API for scheduling, conflict detection, payments, and reports (`firstgear-backend/`)
+- **Database:** SQLite (`better-sqlite3` with built-in `node:sqlite` fallback for Node 24/26) for the local MVP; PostgreSQL-ready schema for cloud scale
 - **Integrations:** WhatsApp/SMS API for reminders, Razorpay/UPI for payments, email for GST invoices, browser sensor APIs (DeviceMotion/Geolocation) for DriveSense
-- **Deployment:** Frontend on Vercel/Netlify, backend on Render/Railway, managed PostgreSQL
+- **Deployment:** Local-first LAN server today; Vercel/Netlify + Render/Railway + managed PostgreSQL for SaaS
 
 ---
 
 ## 5. Implementation Roadmap
 
-**Phase 1 :** Learner enrolment, smart scheduling with conflict detection, progress logging, DriveSense AI companion, Smart Reschedule Engine, basic owner dashboard.
+**Phase 1:** Learner enrolment, smart scheduling with conflict detection, progress logging, DriveSense AI companion, Smart Reschedule Engine, basic owner dashboard.
 
-**Phase 2 :** Licence lifecycle tracking, vehicle breakdown management, GST billing and online payments, instructor payouts, WhatsApp bot, parent live tracking.
+**Phase 2:** Licence lifecycle tracking, vehicle breakdown management, GST billing and online payments, instructor payouts, WhatsApp bot, parent live tracking.
 
-**Phase 3 :** Multi-school support, RTO portal integration, predictive analytics, AR quiz for road signs.
+**Phase 3:** Multi-school support, RTO portal integration, predictive analytics, AR quiz for road signs.
 
 ---
 
@@ -72,5 +72,33 @@ FirstGear Driving School in Pune trains about 120 new learners every month with 
 
 ---
 
-*Abstract based on the Driving School Management System problem statement (FirstGear Driving School, Pune).*
+## 7. Quick Start (Local Network / LAN)
 
+```powershell
+# Terminal 1 — Backend (http://0.0.0.0:5000)
+cd firstgear-backend
+npm install
+npm run init-db   # optional: auto-runs on first server start
+npm run dev
+
+# Terminal 2 — Frontend (http://0.0.0.0:5173)
+cd frontend
+npm install
+npm run dev -- --host
+```
+
+`frontend/src/services/api.js` connects directly to the real backend at `http://<window.location.hostname>:5000/api` (or `VITE_API_BASE` if set in `frontend/.env`; see `frontend/.env.example`).
+
+Find your laptop's Wi-Fi IPv4 address via `ipconfig` (Windows) and open on phones on the same Wi-Fi:
+- **App:** `http://<LAN_IP>:5173`
+- **API Health:** `http://<LAN_IP>:5000/api/health`
+
+### Integration & Demo Documentation
+
+- [Local Network Setup & QA Guide](docs/LAN_SETUP_GUIDE.md)
+- [3-Minute Backup Demo Video Script](docs/DEMO_SCRIPT.md)
+- [5-Slide Pitch Deck (Markdown)](docs/PITCH_DECK.md) · [Printable HTML Deck](docs/pitch_deck.html)
+
+---
+
+*Abstract based on the Driving School Management System problem statement (FirstGear Driving School, Pune). Team: Joseph · Sneha · Austin · Gayathri.*

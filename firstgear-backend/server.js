@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const Database = require('better-sqlite3');
+const Database = require('./db');
 const { z } = require('zod');
 const { DB_PATH, initDatabase } = require('./init-db');
 

@@ -1,100 +1,74 @@
 # FirstGear Drive — Driving School Management System
----
-## 1. Executive Summary
 
-FirstGear Drive is a unified web platform that digitises a driving school's operations — from learner enrolment to licence test day and billing. It replaces WhatsApp chats, whiteboard timetables, and paper files with a single system that handles scheduling, progress tracking, licence management, vehicle operations, and finance. Built for FirstGear Driving School in Pune (120 learners/month, 12 cars, 6 scooters, 10 instructors, four course types).
-
-**Key innovation:** DriveSense — an AI driving companion using smartphone sensors (accelerometer, gyroscope, GPS) to give real-time feedback on braking, acceleration, steering, and speed during live lessons, auto-generating an objective Driving Score for the instructor's progress log.
+**Hackathon Abstract & Project Proposal**
 
 ---
 
-## 2. Problem Statement
+## 1. Problem Statement
 
-| Area | Pain Point |
-|------|-----------|
-| Enquiries | Calls, walk-ins, WhatsApp messages get forgotten |
-| Timetabling | Whiteboard updated by phone every morning; double-bookings |
-| Progress | Instructor memory; lost when instructor changes |
-| Licence dates | Paper folders; missed RTO dates and 30-day waiting rule |
-| Vehicles | No tracking of service, insurance, fuel, or fines |
-| Finance | Scattered payments across cash/card/UPI; no clear income view |
+FirstGear Driving School in Pune trains about 120 new learners every month with 12 dual-control cars, 6 scooters, and 10 instructors. It offers four courses: Two-Wheeler (₹3,500), Car Learner (₹7,500), Car + Licence (₹10,500), and Refresher (₹700/lesson). Today the school runs on WhatsApp chats, a whiteboard timetable, paper files, and instructor memory. This causes forgotten enquiries, double-booked lessons, lost learner progress, missed licence dates, untracked vehicle costs, and scattered revenue.
 
 ---
 
-## 3. Solution Modules
+## 2. Problems and Solutions
 
-1. **Learner Enrolment & CRM** — Capture leads from any channel, collect documents once, digital enrolment signed on phone, searchable learner history.
-2. **Smart Lesson Scheduling** — Book/reschedule lessons online; conflict detection (no double-booking instructor or vehicle); day-before reminders; course countdown.
-3. **Progress Tracking** — Instructors log after each lesson; parents view progress; mobile practice tests for learner's licence.
-4. **DriveSense — AI Driving Companion** — Live sensor-based feedback (harsh braking, sudden acceleration, sharp steering, speeding); voice alerts; auto Driving Score (0–100) with skill breakdown.
-5. **Smart Reschedule Engine** — Automatically finds alternative slots when an instructor is absent or a vehicle breaks down; sends reschedule confirmations with zero conflicts.
-6. **Licence Lifecycle** — Track learner's licence dates, RTO test bookings, 30-day waiting rule, re-tests after failure, expiry alerts.
-7. **Vehicle & Operations** — Service/insurance/fuel/fine records per vehicle; breakdown alerts; fine traced to the driver at the wheel.
-8. **Billing & Owner Dashboard** — GST bills (school vs government fee split), cash/card/UPI payments, instructor payouts by hours, real-time income and pass-rate reports.
-
----
-
-## 4. Demo-Ready Scenes
-
-| Problem Scene | Feature Demoed |
-|--------------|---------------|
-| First call & trial lesson | Lead capture, digital enrolment |
-| 7 AM rush (sick instructor, car in garage) | Smart scheduler + Smart Reschedule Engine |
-| Lesson 12: hill start, instructor on leave | DriveSense live feedback + Driving Score |
-| Learner's licence to RTO test | Licence tracking, 30-day rule, test-day car |
-| "Car 7 won't start!" | Breakdown alert, vehicle reassignment, fine tracing |
-| Owner's month-end review | GST bills, income dashboard, conversion/pass reports |
+| # | Problem from Problem Statement | Solution |
+|---|-------------------------------|----------|
+| 1 | Learner enquiries on calls, walk-ins, and WhatsApp get forgotten | Learner Enrolment & CRM — capture every lead, collect ID/address proof and photos once, digital enrolment form signed on the learner's phone, searchable history for any staff member |
+| 2 | Lesson timetable on a whiteboard, changed by phone every morning | Smart Lesson Scheduling — book, reschedule, or cancel lessons online; automatic conflict detection (no two lessons with same instructor or car at the same time); day-before reminders; course lesson countdown |
+| 3 | Instructor has sick leave or car is at garage during the 7 AM rush | Smart Reschedule Engine — automatically finds alternative slots for affected learners based on availability, instructor shifts, and vehicle availability; sends reschedule confirmations with zero conflicts |
+| 4 | Learner progress kept in instructor's head; lost when instructor changes | Progress Tracking — instructors log skills practised and performance after every lesson on their phone; any instructor or parent can view progress at a glance |
+| 5 | Learner's licence and RTO test dates written on paper files; easily missed | Licence Lifecycle Management — track learner's licence issue and expiry dates, mandatory 30-day wait before RTO driving test, RTO test bookings, re-tests after failure, alerts before any licence lapses |
+| 6 | Learner joins without licence; theory classes and simulator sessions part of Car Learner course | Study Material & Daily Quizzes — road sign pictures and meanings, daily short quizzes, score tracker, ready-for-test indicator; track theory classes and simulator sessions per course |
+| 7 | Some learners want home pick-up; some ask for a woman instructor | Learner profile preferences — store home pick-up, woman instructor preference, age verification (e.g., learner just turned 18), vehicle type (scooter or car) |
+| 8 | No driving practice feedback; clutch, braking, hill start judged subjectively | DriveSense — AI driving companion using phone sensors (accelerometer, gyroscope, GPS); live voice feedback (e.g., "Easy on the clutch!"); auto Driving Score (0–100) with skill breakdown |
+| 9 | Traffic fine arrives but nobody knows who was driving the car | Automatic Fine Attribution — link the fine to the booking schedule and flag the learner driving that car at that time |
+| 10 | Vehicle service, insurance, fuel, and fines tracked nowhere | Vehicle & Operations — centralised records for papers, service due dates, insurance expiry, fuel costs, breakdown log; instant breakdown alert to the right person; move lessons to another vehicle and inform learners |
+| 11 | Parents paying for the course have no visibility into lessons | Live Lesson Tracking for Parents — real-time car location on a map during the lesson; push notification after the lesson with score and instructor notes |
+| 12 | Road sign and traffic rules test for learner's licence has no practice tool | Road Sign AR Quiz — point phone camera at a road sign; app identifies it, explains the rule, and quizzes the learner |
+| 13 | Fees: half on joining, rest before test; cash/card/UPI; GST bills needed; government licence fees separate from school fees | Billing & Payments — GST-compliant bills, school vs government fee split, track half-payment and balance due, accept cash/card/UPI, instructor payouts by hours taught |
+| 14 | Owner wants monthly, weekly, daily reports: income per course, cost per car, first-attempt pass rate, enquiry-to-learner conversion; share numbers when needed | Owner Dashboard — real-time reports on income per course, cost per vehicle, pass rates, conversion rate; export/share reports |
+| 15 | After passing, learner should be asked for a review and offered the next course | Post-Test Follow-Up — review request after passing, offer next course or refresher lessons |
 
 ---
 
-## 5. Technical Stack
+## 3. Innovations to Impress Judges
 
-- **Frontend:** React, Tailwind CSS (responsive for phones and desktops)
-- **Backend:** Node.js (Express) or Python (FastAPI)
-- **Database:** PostgreSQL
-- **Integrations:** WhatsApp/SMS reminders, Razorpay/UPI payments, GST invoices, browser sensor APIs (DeviceMotion/Geolocation) for DriveSense
-- **Deployment:** Vercel/Netlify frontend, Render/Railway backend, managed PostgreSQL
-
----
-
-## 6. Data Model (Key Entities)
-
-Learner, Instructor, Vehicle, Course, Booking, Licence Record, Payment, Progress Log, DriveSense Score.
+- **DriveSense:** Smartphone sensors give live driving feedback and an objective Driving Score — no extra hardware needed.
+- **Smart Reschedule Engine:** Automatically reshuffles lessons when an instructor is absent or a vehicle breaks down.
+- **WhatsApp Concierge Bot:** Handles enquiries over WhatsApp, suggests courses, and sends enrolment forms without manual typing.
+- **Road Sign AR Quiz:** Camera-based road sign identification and explanation for learner's licence test prep.
+- **Live Parent Tracking:** Map view of the car during a lesson with post-lesson summary sent to parents.
 
 ---
 
-## 7. Implementation Roadmap
+## 4. Technology Stack
 
-**Phase 1 (MVP — Hackathon):** Learner enrolment, smart scheduling with conflict detection, progress logging, DriveSense AI companion, Smart Reschedule Engine, basic owner dashboard.
-
-**Phase 2:** Licence lifecycle tracking, vehicle breakdown management, GST billing and online payments, instructor payouts.
-
-**Phase 3:** Multi-school support, RTO portal integration, predictive analytics.
+- **Frontend:** React with Tailwind CSS — responsive dashboard for phones and desktops
+- **Backend:** Node.js (Express) or Python (FastAPI) — REST API for scheduling, notifications, and reports
+- **Database:** PostgreSQL — learners, instructors, vehicles, courses, bookings, payments, licence records
+- **Integrations:** WhatsApp/SMS API for reminders, Razorpay/UPI for payments, email for GST invoices, browser sensor APIs (DeviceMotion/Geolocation) for DriveSense
+- **Deployment:** Frontend on Vercel/Netlify, backend on Render/Railway, managed PostgreSQL
 
 ---
 
-## 8. Why This Wins
+## 5. Implementation Roadmap
+
+**Phase 1 (MVP — Hackathon Submission):** Learner enrolment, smart scheduling with conflict detection, progress logging, DriveSense AI companion, Smart Reschedule Engine, basic owner dashboard.
+
+**Phase 2 (Post-Hackathon):** Licence lifecycle tracking, vehicle breakdown management, GST billing and online payments, instructor payouts, WhatsApp bot, parent live tracking.
+
+**Phase 3 (Scale):** Multi-school support, RTO portal integration, predictive analytics, AR quiz for road signs.
+
+---
+
+## 6. Why This Wins
 
 - Solves a real, relatable problem faced by driving schools in every city.
 - Live demo narrative: one learner's journey from first call to licence in under 3 minutes.
-- Memorable innovation: DriveSense uses everyday phone sensors for AI-powered driving coaching — nothing like it on demo day.
-- Immediately deployable; FirstGear and similar schools can use it tomorrow.
+- Memorable innovations: DriveSense sensor coaching and Smart Reschedule Engine are not common in other hackathon projects.
+- Immediately deployable; driving schools can start using it tomorrow.
 - Revenue potential: SaaS subscription plus transaction fees on payments.
-
----
-
-## 9. Team & Contact
-
-| Role | Name | Responsibility |
-|------|------|----------------|
-| Team Lead | | Product, pitch, presentation |
-| Frontend Developer | | UI/UX, responsive dashboard |
-| Backend Developer | | API, scheduling logic, database |
-| Designer / Documentation | | Wireframes, abstract, demo video |
-
-**Institution:** \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_  
-**City/State:** \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_  
-**Contact:** \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_
 
 ---
 

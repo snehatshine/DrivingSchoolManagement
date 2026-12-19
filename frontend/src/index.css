@@ -1,0 +1,80 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    @apply scroll-smooth;
+  }
+  body {
+    @apply bg-slate-50 text-slate-800 antialiased font-sans;
+  }
+  * {
+    @apply border-slate-200;
+  }
+}
+
+@layer utilities {
+  .glass {
+    @apply bg-white/10 backdrop-blur-[12px] border border-white/20 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.12)];
+  }
+  .glass-strong {
+    @apply bg-white/15 backdrop-blur-[16px] border border-white/30 rounded-2xl shadow-[0_12px_40px_rgba(0,0,0,0.15)];
+  }
+  .glass-light {
+    @apply bg-white/85 backdrop-blur-[16px] border border-white/70 rounded-2xl shadow-[0_8px_30px_rgba(15,23,42,0.06)];
+  }
+  .glass-dark {
+    @apply bg-slate-900/90 backdrop-blur-[16px] border border-slate-700/60 rounded-2xl shadow-[0_8px_32px_rgba(0,0,0,0.3)];
+  }
+  .text-gradient {
+    @apply bg-gradient-to-r from-blue-400 via-indigo-300 to-purple-400 bg-clip-text text-transparent;
+  }
+  .btn-primary {
+    @apply px-5 py-2.5 rounded-xl bg-primary-600 text-white font-medium shadow-lg shadow-primary-600/30
+           hover:bg-primary-700 hover:shadow-primary-700/40 active:scale-[0.98] transition-all duration-200
+           focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-secondary {
+    @apply px-5 py-2.5 rounded-xl bg-white/10 backdrop-blur-lg border border-white/20 text-white font-medium
+           hover:bg-white/20 active:scale-[0.98] transition-all duration-200;
+  }
+  .btn-ghost {
+    @apply px-4 py-2 rounded-xl text-slate-600 font-medium hover:bg-slate-100 active:scale-[0.98] transition-colors;
+  }
+  .input-field {
+    @apply w-full px-4 py-3 rounded-xl bg-white/70 backdrop-blur-sm border border-slate-200 text-slate-900
+           placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent
+           transition-all duration-200;
+  }
+  .card-hover {
+    @apply transition-all duration-300 hover:shadow-xl hover:-translate-y-1;
+  }
+}
+
+.animated-gradient-bg {
+  background: linear-gradient(-45deg, #0f172a, #1e3a5f, #312e81, #4c1d95, #1e3a5f);
+  background-size: 400% 400%;
+  animation: gradient 15s ease infinite;
+}
+
+@keyframes gradient {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  @apply bg-slate-100;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-300 rounded-full hover:bg-slate-400;
+}

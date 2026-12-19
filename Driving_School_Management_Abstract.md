@@ -32,7 +32,7 @@ FirstGear Driving School in Pune trains about 120 new learners every month with 
 
 ---
 
-## 3. Innovations to Impress Judges
+## 3. main Innovations
 
 - **DriveSense:** Smartphone sensors give live driving feedback and an objective Driving Score — no extra hardware needed.
 - **Smart Reschedule Engine:** Automatically reshuffles lessons when an instructor is absent or a vehicle breaks down.
@@ -54,11 +54,11 @@ FirstGear Driving School in Pune trains about 120 new learners every month with 
 
 ## 5. Implementation Roadmap
 
-**Phase 1 (MVP — Hackathon Submission):** Learner enrolment, smart scheduling with conflict detection, progress logging, DriveSense AI companion, Smart Reschedule Engine, basic owner dashboard.
+**Phase 1 :** Learner enrolment, smart scheduling with conflict detection, progress logging, DriveSense AI companion, Smart Reschedule Engine, basic owner dashboard.
 
-**Phase 2 (Post-Hackathon):** Licence lifecycle tracking, vehicle breakdown management, GST billing and online payments, instructor payouts, WhatsApp bot, parent live tracking.
+**Phase 2 :** Licence lifecycle tracking, vehicle breakdown management, GST billing and online payments, instructor payouts, WhatsApp bot, parent live tracking.
 
-**Phase 3 (Scale):** Multi-school support, RTO portal integration, predictive analytics, AR quiz for road signs.
+**Phase 3 :** Multi-school support, RTO portal integration, predictive analytics, AR quiz for road signs.
 
 ---
 

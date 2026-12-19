@@ -103,7 +103,12 @@ export const bookingApi = {
 
 // ===== INSTRUCTOR API =====
 export const instructorApi = {
-  getToday: () => api.get('/instructor/today').then((r) => r.data),
+  getToday: (instructorId) =>
+    api
+      .get('/instructor/today', {
+        params: instructorId ? { instructor_id: instructorId } : undefined,
+      })
+      .then((r) => r.data),
   getAll: () => api.get('/instructors').then((r) => r.data),
   getPayout: (id) => api.get(`/instructors/${id}/payout`).then((r) => r.data),
 };

@@ -1,17 +1,17 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
-import { Calendar, Star, Zap, CheckCircle2, BookOpen, Award } from 'lucide-react';
+import { Calendar, Star, Zap, CheckCircle2, BookOpen, Award, AlertTriangle } from 'lucide-react';
 import {
   instructorApi,
   progressApi,
   drivesenseApi,
   bookingApi,
   quizApi,
+  finesApi,
 } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../hooks/useToast';
-import { formatDate, formatTime, getStatusColor } from '../../utils/helpers';
+import { formatDate, formatTime, formatCurrency, getStatusColor } from '../../utils/helpers';
 import { SKILLS_LIST } from '../../utils/constants';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -22,13 +22,14 @@ import Loader from '../../components/ui/Loader';
 import DriveSenseModal from './DriveSenseModal';
 
 export default function InstructorDashboard() {
-  const navigate = useNavigate();
   const { user } = useAuth();
   const { addToast } = useToast();
   const queryClient = useQueryClient();
+  const isAdmin = user?.role === 'admin';
 
   const [progressModal, setProgressModal] = useState(null);
   const [driveSenseBooking, setDriveSenseBooking] = useState(null);
+  const [selectedInstructorId, setSelectedInstructorId] = useState(user?.instructorId || 'I001');
   const [selectedLearnerId, setSelectedLearnerId] = useState('');
   const [formData, setFormData] = useState({
     skills_practised: [],
@@ -37,9 +38,22 @@ export default function InstructorDashboard() {
   });
   const [driveSenseResult, setDriveSenseResult] = useState(null);
 
+  const { data: allInstructors = [] } = useQuery({
+    queryKey: ['instructors'],
+    queryFn: instructorApi.getAll,
+    enabled: isAdmin,
+  });
+
+  const activeInstructorId = isAdmin ? selectedInstructorId : undefined;
+
   const { data, isLoading, error } = useQuery({
-    queryKey: ['instructorToday'],
-    queryFn: instructorApi.getToday,
+    queryKey: ['instructorToday', activeInstructorId || 'me'],
+    queryFn: () => instructorApi.getToday(activeInstructorId),
+  });
+
+  const { data: instructorFines = [] } = useQuery({
+    queryKey: ['instructorFines'],
+    queryFn: finesApi.getAll,
   });
 
   const learnerOptions = useMemo(() => {
@@ -100,6 +114,10 @@ export default function InstructorDashboard() {
     onSuccess: () => {
       addToast('Lesson marked complete', 'success');
       queryClient.invalidateQueries({ queryKey: ['instructorToday'] });
+      queryClient.invalidateQueries({ queryKey: ['officeToday'] });
+      queryClient.invalidateQueries({ queryKey: ['adminDashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['learnerMe'] });
+      queryClient.invalidateQueries({ queryKey: ['parentChild'] });
     },
     onError: (err) => addToast(err.message || 'Failed to complete lesson', 'error'),
   });
@@ -121,7 +139,7 @@ export default function InstructorDashboard() {
     );
   }
 
-  const { instructor, stats, bookings, drivesenseScores = [] } = data;
+  const { instructor, stats, bookings, upcomingBookings = [], drivesenseScores = [] } = data;
   const quizRecords = quizHistory.data || [];
   const avgQuiz =
     quizRecords.length > 0
@@ -139,11 +157,30 @@ export default function InstructorDashboard() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
-      <div className="mb-8">
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">My Lessons Today</h1>
-        <p className="text-slate-500 text-sm sm:text-base">
-          {instructor?.full_name || user?.name} • Log skill progress and DriveSense scores
-        </p>
+      <div className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">My Lessons Today</h1>
+          <p className="text-slate-500 text-sm sm:text-base">
+            {instructor?.full_name || user?.name} • Log skill progress and DriveSense scores
+          </p>
+        </div>
+        {isAdmin && allInstructors.length > 0 && (
+          <div className="w-full sm:w-64">
+            <Select
+              label="Viewing Instructor"
+              placeholder={null}
+              options={allInstructors.map((ins) => ({
+                value: ins.id,
+                label: `${ins.full_name} (${ins.shift})`,
+              }))}
+              value={selectedInstructorId}
+              onChange={(e) => {
+                setSelectedInstructorId(e.target.value);
+                setSelectedLearnerId('');
+              }}
+            />
+          </div>
+        )}
       </div>
 
       {/* Stats */}
@@ -244,6 +281,69 @@ export default function InstructorDashboard() {
           </div>
         )}
       </Card>
+
+      {/* Upcoming Assigned Lessons */}
+      {upcomingBookings.length > 0 && (
+        <Card variant="solid" className="p-5 sm:p-6 mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-primary-600" /> Upcoming Assigned Lessons
+            </h2>
+            <Badge variant="primary">{upcomingBookings.length} scheduled</Badge>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {upcomingBookings.map((b) => (
+              <div
+                key={b.id}
+                className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+              >
+                <div>
+                  <p className="font-semibold text-sm text-slate-900">
+                    {b.learner_name} • Lesson #{b.lesson_number}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {formatDate(b.scheduled_date)} • {formatTime(b.scheduled_start_time)} –{' '}
+                    {formatTime(b.scheduled_end_time)} • {b.course_name} • {b.vehicle_number}
+                  </p>
+                </div>
+                <Badge className={getStatusColor(b.status, 'booking')}>{b.status}</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Traffic Fines for Instructor's Learners */}
+      {instructorFines.length > 0 && (
+        <Card variant="solid" className="p-5 sm:p-6 mb-6">
+          <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2 mb-4">
+            <AlertTriangle className="w-5 h-5 text-warning-600" /> Traffic Fine Alerts (Your Learners)
+          </h2>
+          <div className="space-y-2">
+            {instructorFines.slice(0, 5).map((f) => (
+              <div
+                key={f.id}
+                className="flex items-center justify-between p-3 rounded-xl bg-warning-50/70 border border-warning-200 text-sm"
+              >
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    {f.learner_name || 'Learner'} • {f.vehicle_number}
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    {f.fine_reason} • {formatDate(f.fine_date)} at {formatTime(f.fine_time)}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="font-bold text-danger-600">{formatCurrency(f.fine_amount)}</p>
+                  <Badge variant={f.status === 'paid' ? 'success' : 'warning'} size="sm">
+                    {f.status}
+                  </Badge>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* DriveSense Score Evaluations */}
       <Card variant="solid" className="p-5 sm:p-6 mb-6">

@@ -26,7 +26,13 @@ app.use((req, res, next) => {
 // ===== CONSTANTS & HELPERS =====
 const GST_RATE = 0.18;
 const now = () => new Date().toISOString();
-const todayDate = () => new Date().toISOString().split('T')[0];
+const todayDate = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
 
 let lastIdTime = 0;
 let idSeq = 0;
@@ -209,7 +215,7 @@ const paymentUpdateSchema = z.object({
 });
 
 // ===== LEARNER ENDPOINTS =====
-app.get('/api/learners', (req, res) => {
+app.get('/api/learners', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const { search, status, page = 1, perPage = 100 } = req.query;
     const limit = Math.max(1, Number(perPage) || 100);
@@ -239,8 +245,14 @@ app.get('/api/learners', (req, res) => {
   }
 });
 
-app.get('/api/learners/:id', (req, res) => {
+app.get('/api/learners/:id', requireRole('admin', 'office', 'instructor', 'learner', 'parent'), (req, res) => {
   try {
+    if (
+      (req.user.role === 'learner' || req.user.role === 'parent') &&
+      req.user.learnerId !== req.params.id
+    ) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const learner = db.prepare('SELECT * FROM learners WHERE id = ?').get(req.params.id);
     if (!learner) return res.status(404).json({ error: 'Learner not found' });
     res.json(serializeLearner(learner));
@@ -249,7 +261,7 @@ app.get('/api/learners/:id', (req, res) => {
   }
 });
 
-app.post('/api/learners', (req, res) => {
+app.post('/api/learners', requireRole('admin', 'office'), (req, res) => {
   try {
     const data = learnerCreateSchema.parse(req.body);
     const courseId = data.enrolled_course_id ?? data.course_id ?? null;
@@ -312,7 +324,7 @@ app.post('/api/learners', (req, res) => {
   }
 });
 
-app.put('/api/learners/:id', (req, res) => {
+app.put('/api/learners/:id', requireRole('admin', 'office'), (req, res) => {
   try {
     const existing = db.prepare('SELECT * FROM learners WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Learner not found' });
@@ -358,7 +370,7 @@ app.put('/api/learners/:id', (req, res) => {
   }
 });
 
-app.delete('/api/learners/:id', (req, res) => {
+app.delete('/api/learners/:id', requireRole('admin', 'office'), (req, res) => {
   try {
     const result = db.prepare('DELETE FROM learners WHERE id = ?').run(req.params.id);
     if (result.changes === 0) return res.status(404).json({ error: 'Learner not found' });
@@ -369,7 +381,7 @@ app.delete('/api/learners/:id', (req, res) => {
 });
 
 // ===== BOOKING ENDPOINTS =====
-app.get('/api/bookings', (req, res) => {
+app.get('/api/bookings', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const { date, instructor_id, vehicle_id, status, page = 1, perPage = 50 } = req.query;
     const limit = Math.max(1, Number(perPage) || 50);
@@ -424,7 +436,7 @@ app.get('/api/bookings', (req, res) => {
   }
 });
 
-app.get('/api/bookings/calendar', (req, res) => {
+app.get('/api/bookings/calendar', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const { from, to } = req.query;
     if (!from || !to) return res.status(400).json({ error: 'from and to query params required' });
@@ -453,7 +465,7 @@ app.get('/api/bookings/calendar', (req, res) => {
   }
 });
 
-app.post('/api/bookings', (req, res) => {
+app.post('/api/bookings', requireRole('admin', 'office'), (req, res) => {
   try {
     const data = bookingBaseSchema.parse(req.body);
 
@@ -521,7 +533,7 @@ app.post('/api/bookings', (req, res) => {
   }
 });
 
-app.put('/api/bookings/:id', (req, res) => {
+app.put('/api/bookings/:id', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const existing = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Booking not found' });
@@ -595,7 +607,7 @@ app.put('/api/bookings/:id', (req, res) => {
   }
 });
 
-app.put('/api/bookings/:id/cancel', (req, res) => {
+app.put('/api/bookings/:id/cancel', requireRole('admin', 'office'), (req, res) => {
   try {
     const { cancelled_by, cancellation_reason } = req.body || {};
     const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
@@ -630,7 +642,7 @@ app.put('/api/bookings/:id/cancel', (req, res) => {
   }
 });
 
-app.delete('/api/bookings/:id', (req, res) => {
+app.delete('/api/bookings/:id', requireRole('admin', 'office'), (req, res) => {
   try {
     const result = db.prepare('DELETE FROM bookings WHERE id = ?').run(req.params.id);
     if (result.changes === 0) return res.status(404).json({ error: 'Booking not found' });
@@ -641,7 +653,7 @@ app.delete('/api/bookings/:id', (req, res) => {
 });
 
 // ===== INSTRUCTOR ENDPOINTS =====
-app.get('/api/instructors', (req, res) => {
+app.get('/api/instructors', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const data = db.prepare('SELECT * FROM instructors ORDER BY full_name').all();
     res.json(data);
@@ -650,7 +662,7 @@ app.get('/api/instructors', (req, res) => {
   }
 });
 
-app.get('/api/instructors/:id/payout', (req, res) => {
+app.get('/api/instructors/:id/payout', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const ins = db.prepare('SELECT * FROM instructors WHERE id = ?').get(req.params.id);
     if (!ins) return res.status(404).json({ error: 'Instructor not found' });
@@ -665,7 +677,7 @@ app.get('/api/instructors/:id/payout', (req, res) => {
 });
 
 // ===== VEHICLE ENDPOINTS =====
-app.get('/api/vehicles', (req, res) => {
+app.get('/api/vehicles', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const rows = db.prepare('SELECT * FROM vehicles ORDER BY vehicle_number').all();
     res.json(rows.map(serializeVehicle));
@@ -674,7 +686,7 @@ app.get('/api/vehicles', (req, res) => {
   }
 });
 
-app.put('/api/vehicles/:id/breakdown', (req, res) => {
+app.put('/api/vehicles/:id/breakdown', requireRole('admin', 'office', 'instructor'), (req, res) => {
   try {
     const result = db
       .prepare("UPDATE vehicles SET status = 'broken_down', updated_at = ? WHERE id = ?")
@@ -698,7 +710,7 @@ app.get('/api/courses', (req, res) => {
 });
 
 // ===== PAYMENT ENDPOINTS =====
-app.get('/api/payments', (req, res) => {
+app.get('/api/payments', requireRole('admin', 'office'), (req, res) => {
   try {
     const { learner_id } = req.query;
     let sql = 'SELECT * FROM payments WHERE 1=1';
@@ -715,8 +727,14 @@ app.get('/api/payments', (req, res) => {
   }
 });
 
-app.get('/api/payments/learner/:learner_id', (req, res) => {
+app.get('/api/payments/learner/:learner_id', requireRole('admin', 'office', 'learner', 'parent'), (req, res) => {
   try {
+    if (
+      (req.user.role === 'learner' || req.user.role === 'parent') &&
+      req.user.learnerId !== req.params.learner_id
+    ) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const rows = db
       .prepare('SELECT * FROM payments WHERE learner_id = ? ORDER BY created_at DESC')
       .all(req.params.learner_id);
@@ -726,7 +744,7 @@ app.get('/api/payments/learner/:learner_id', (req, res) => {
   }
 });
 
-app.get('/api/payments/dues', (req, res) => {
+app.get('/api/payments/dues', requireRole('admin', 'office'), (req, res) => {
   try {
     const rows = db
       .prepare(`
@@ -756,7 +774,7 @@ app.get('/api/payments/dues', (req, res) => {
   }
 });
 
-app.post('/api/payments', (req, res) => {
+app.post('/api/payments', requireRole('admin', 'office'), (req, res) => {
   try {
     const data = paymentCreateSchema.parse(req.body);
     if (!db.prepare('SELECT id FROM learners WHERE id = ?').get(data.learner_id)) {
@@ -814,7 +832,7 @@ app.post('/api/payments', (req, res) => {
   }
 });
 
-app.put('/api/payments/:id', (req, res) => {
+app.put('/api/payments/:id', requireRole('admin', 'office'), (req, res) => {
   try {
     const existing = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Payment not found' });
@@ -866,7 +884,7 @@ app.put('/api/payments/:id', (req, res) => {
 });
 
 // ===== DASHBOARD ENDPOINTS =====
-app.get('/api/dashboard/summary', (req, res) => {
+app.get('/api/dashboard/summary', requireRole('admin', 'office'), (req, res) => {
   try {
     const enrolledLearners = db
       .prepare("SELECT COUNT(*) as count FROM learners WHERE status = 'enrolled'")
@@ -893,7 +911,7 @@ app.get('/api/dashboard/summary', (req, res) => {
   }
 });
 
-app.get('/api/dashboard/income', (req, res) => {
+app.get('/api/dashboard/income', requireRole('admin', 'office'), (req, res) => {
   try {
     // Scalar subqueries prevent JOIN multiplication between payments and bookings
     const data = db
@@ -911,7 +929,7 @@ app.get('/api/dashboard/income', (req, res) => {
   }
 });
 
-app.get('/api/dashboard/vehicle-costs', (req, res) => {
+app.get('/api/dashboard/vehicle-costs', requireRole('admin', 'office'), (req, res) => {
   try {
     const data = db
       .prepare(`
@@ -988,8 +1006,14 @@ app.post('/api/progress', requireRole('instructor', 'admin'), (req, res) => {
   }
 });
 
-app.get('/api/progress/learner/:learner_id', (req, res) => {
+app.get('/api/progress/learner/:learner_id', requireRole('admin', 'office', 'instructor', 'learner', 'parent'), (req, res) => {
   try {
+    if (
+      (req.user.role === 'learner' || req.user.role === 'parent') &&
+      req.user.learnerId !== req.params.learner_id
+    ) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const rows = db
       .prepare(`
         SELECT pl.*, b.scheduled_date, b.lesson_number
@@ -1005,8 +1029,14 @@ app.get('/api/progress/learner/:learner_id', (req, res) => {
   }
 });
 
-app.get('/api/progress/lesson/:booking_id', (req, res) => {
+app.get('/api/progress/lesson/:booking_id', requireRole('admin', 'office', 'instructor', 'learner', 'parent'), (req, res) => {
   try {
+    if (req.user.role === 'learner' || req.user.role === 'parent') {
+      const booking = db.prepare('SELECT learner_id FROM bookings WHERE id = ?').get(req.params.booking_id);
+      if (booking && booking.learner_id !== req.user.learnerId) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+    }
     const row = db
       .prepare('SELECT * FROM progress_logs WHERE booking_id = ? ORDER BY created_at DESC LIMIT 1')
       .get(req.params.booking_id);
@@ -1031,6 +1061,10 @@ app.post('/api/drivesense/score', requireRole('instructor', 'learner', 'admin'),
 
     const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+    if (req.user.role === 'learner' && booking.learner_id !== req.user.learnerId) {
+      return res.status(403).json({ error: 'Learners can only submit scores for their own bookings' });
+    }
 
     const vehicle = db.prepare('SELECT vehicle_type FROM vehicles WHERE id = ?').get(booking.vehicle_id);
     const speedLimit = vehicle?.vehicle_type === 'scooter' ? 30 : 40;
@@ -1260,7 +1294,10 @@ app.get('/api/office/today', requireRole('office', 'admin'), (req, res) => {
 app.get('/api/instructor/today', requireRole('instructor', 'admin'), (req, res) => {
   try {
     const today = todayDate();
-    const instructorId = req.user.instructorId || req.query.instructor_id || 'I001';
+    const instructorId =
+      req.user.role === 'admin'
+        ? req.query.instructor_id || 'I001'
+        : req.user.instructorId || 'I001';
     const instructor = db.prepare('SELECT * FROM instructors WHERE id = ?').get(instructorId);
 
     const bookings = db
@@ -1278,6 +1315,26 @@ app.get('/api/instructor/today', requireRole('instructor', 'admin'), (req, res) 
         JOIN courses c ON b.course_id = c.id
         WHERE b.instructor_id = ? AND b.scheduled_date = ?
         ORDER BY b.scheduled_start_time
+      `)
+      .all(instructorId, today)
+      .map(serializeBooking);
+
+    const upcomingBookings = db
+      .prepare(`
+        SELECT b.*,
+               l.full_name as learner_name,
+               l.phone as learner_phone,
+               v.vehicle_number,
+               v.vehicle_type,
+               c.name as course_name,
+               (SELECT ds.overall_score FROM drivesense_scores ds WHERE ds.booking_id = b.id ORDER BY ds.created_at DESC LIMIT 1) as drivesense_score
+        FROM bookings b
+        JOIN learners l ON b.learner_id = l.id
+        JOIN vehicles v ON b.vehicle_id = v.id
+        JOIN courses c ON b.course_id = c.id
+        WHERE b.instructor_id = ? AND b.scheduled_date > ? AND b.status IN ('scheduled', 'rescheduled')
+        ORDER BY b.scheduled_date, b.scheduled_start_time
+        LIMIT 20
       `)
       .all(instructorId, today)
       .map(serializeBooking);
@@ -1309,9 +1366,10 @@ app.get('/api/instructor/today', requireRole('instructor', 'admin'), (req, res) 
       completed: bookings.filter((b) => b.status === 'completed').length,
       in_progress: bookings.filter((b) => b.status === 'scheduled').length,
       hours_today: Number(hoursToday.toFixed(1)),
+      upcoming_count: upcomingBookings.length,
     };
 
-    res.json({ instructor, stats, bookings, drivesenseScores });
+    res.json({ instructor, stats, bookings, upcomingBookings, drivesenseScores });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1545,6 +1603,13 @@ app.post('/api/fines', requireRole('admin', 'office'), (req, res) => {
     if (!vehicle_id || !fine_date || !fine_time || fine_amount === undefined || fine_amount === '') {
       return res.status(400).json({ error: 'vehicle_id, fine_date, fine_time, and fine_amount are required' });
     }
+    const parsedAmount = Number(fine_amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ error: 'fine_amount must be a positive number' });
+    }
+    if (!db.prepare('SELECT id FROM vehicles WHERE id = ?').get(vehicle_id)) {
+      return res.status(404).json({ error: 'Vehicle not found' });
+    }
 
     const booking = db
       .prepare(
@@ -1568,7 +1633,7 @@ app.post('/api/fines', requireRole('admin', 'office'), (req, res) => {
       fineId,
       vehicle_id,
       booking?.learner_id || null,
-      Number(fine_amount),
+      parsedAmount,
       fine_reason || 'Traffic violation',
       fine_date,
       fine_time,

@@ -3,11 +3,14 @@ const Database = require('./db');
 
 const DB_PATH = path.join(__dirname, 'firstgear.db');
 
-// Produce YYYY-MM-DD relative to today so the demo calendar is always populated
+// Produce local YYYY-MM-DD relative to today so the demo calendar matches the user's clock
 const dateOffset = (days = 0) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split('T')[0];
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 };
 
 function createSchema(db) {

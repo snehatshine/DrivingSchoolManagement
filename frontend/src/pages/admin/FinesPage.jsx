@@ -40,6 +40,8 @@ export default function FinesPage() {
     mutationFn: finesApi.create,
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ['fines'] });
+      queryClient.invalidateQueries({ queryKey: ['learnerFines'] });
+      queryClient.invalidateQueries({ queryKey: ['instructorFines'] });
       setModalOpen(false);
       setForm(defaultForm());
       addToast(

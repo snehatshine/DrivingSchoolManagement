@@ -10,8 +10,9 @@ import {
   Truck,
   ShieldAlert,
   ArrowRight,
+  AlertTriangle,
 } from 'lucide-react';
-import { adminApi } from '../../services/api';
+import { adminApi, finesApi } from '../../services/api';
 import { formatCurrency, formatDate } from '../../utils/helpers';
 import StatCard from '../../components/common/StatCard';
 import Card from '../../components/ui/Card';
@@ -23,6 +24,12 @@ export default function AdminDashboard() {
     queryKey: ['adminDashboard'],
     queryFn: adminApi.getDashboard,
   });
+
+  const { data: fines = [] } = useQuery({
+    queryKey: ['fines'],
+    queryFn: finesApi.getAll,
+  });
+  const pendingFines = fines.filter((f) => f.status === 'pending');
 
   if (isLoading) {
     return (
@@ -271,6 +278,41 @@ export default function AdminDashboard() {
           )}
         </Card>
       </div>
+
+      {/* Traffic Fines Alert Card */}
+      <Card variant="solid" className="p-6 mt-6">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5 text-warning-600" /> Traffic Fine Alerts
+          </h3>
+          <Link
+            to="/admin/fines"
+            className="inline-flex items-center gap-1 text-xs font-semibold text-primary-600 hover:text-primary-700"
+          >
+            Manage Fines <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+        {pendingFines.length === 0 ? (
+          <p className="text-sm text-slate-500 py-4 text-center">No pending traffic fines</p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {pendingFines.slice(0, 6).map((f) => (
+              <div
+                key={f.id}
+                className="flex items-center justify-between p-3 bg-warning-50/70 rounded-xl border border-warning-200 text-sm"
+              >
+                <div>
+                  <p className="font-semibold text-slate-900">{f.vehicle_number}</p>
+                  <p className="text-xs text-slate-600">
+                    {f.learner_name || 'Unattributed'} • {f.fine_reason}
+                  </p>
+                </div>
+                <span className="font-bold text-danger-600">{formatCurrency(f.fine_amount)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

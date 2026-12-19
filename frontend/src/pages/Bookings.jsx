@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   format,
   startOfMonth,
@@ -57,6 +58,7 @@ const initialForm = (dateStr) => ({
 
 export default function Bookings() {
   const { addToast } = useToast();
+  const queryClient = useQueryClient();
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [bookings, setBookings] = useState([]);
@@ -156,6 +158,11 @@ export default function Bookings() {
       }
       setModalOpen(false);
       fetchMonthBookings();
+      queryClient.invalidateQueries({ queryKey: ['instructorToday'] });
+      queryClient.invalidateQueries({ queryKey: ['officeToday'] });
+      queryClient.invalidateQueries({ queryKey: ['adminDashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['learnerMe'] });
+      queryClient.invalidateQueries({ queryKey: ['parentChild'] });
     } catch (err) {
       const msg = err.message || 'Failed to save booking';
       setConflictError(msg);
@@ -179,6 +186,11 @@ export default function Bookings() {
         'warning'
       );
       fetchMonthBookings();
+      queryClient.invalidateQueries({ queryKey: ['instructorToday'] });
+      queryClient.invalidateQueries({ queryKey: ['officeToday'] });
+      queryClient.invalidateQueries({ queryKey: ['adminDashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['learnerMe'] });
+      queryClient.invalidateQueries({ queryKey: ['parentChild'] });
     } catch {
       addToast('Failed to cancel booking', 'error');
     }

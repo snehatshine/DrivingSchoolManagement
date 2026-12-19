@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -23,6 +24,7 @@ import Card from '../components/ui/Card';
 export default function Enrolment() {
   const { addToast } = useToast();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [submitting, setSubmitting] = useState(false);
 
   const {
@@ -107,6 +109,8 @@ export default function Enrolment() {
       }
 
       addToast(`${learner.full_name} enrolled successfully!`, 'success');
+      queryClient.invalidateQueries({ queryKey: ['adminDashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['officeToday'] });
       reset();
       navigate('/learners');
     } catch (err) {

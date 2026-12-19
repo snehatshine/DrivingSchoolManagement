@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import Navbar from './components/layout/Navbar';
 import Sidebar from './components/layout/Sidebar';
@@ -8,6 +9,16 @@ import { AppProvider } from './context/AppContext';
 export default function Layout() {
   const location = useLocation();
   const isFullScreen = location.pathname === '/' || location.pathname === '/login';
+
+  // Smoothly scroll to hash anchors (e.g. /learner/me#drivesense)
+  useEffect(() => {
+    if (!location.hash) return;
+    const id = location.hash.slice(1);
+    const timer = setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [location.pathname, location.hash]);
 
   return (
     <AppProvider>

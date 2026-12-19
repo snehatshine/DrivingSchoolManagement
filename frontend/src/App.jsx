@@ -1,6 +1,7 @@
+import { useEffect, useRef } from 'react';
 import { RouterProvider } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { AuthProvider } from './context/AuthContext';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { router } from './routes';
 
 const queryClient = new QueryClient({
@@ -12,11 +13,29 @@ const queryClient = new QueryClient({
   },
 });
 
+function SessionCacheSync({ children }) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const prevUserIdRef = useRef(user?.id ?? null);
+
+  useEffect(() => {
+    const nextId = user?.id ?? null;
+    if (prevUserIdRef.current !== nextId) {
+      qc.clear();
+      prevUserIdRef.current = nextId;
+    }
+  }, [user?.id, qc]);
+
+  return children;
+}
+
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <RouterProvider router={router} />
+        <SessionCacheSync>
+          <RouterProvider router={router} />
+        </SessionCacheSync>
       </AuthProvider>
     </QueryClientProvider>
   );

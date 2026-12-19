@@ -34,6 +34,7 @@ export default function DriveSensePage() {
   const intervalRef = useRef(null);
   const cleanupRef = useRef(null);
   const lastSpokenRef = useRef(0);
+  const lastSpeedRef = useRef(0);
   const chartDataRef = useRef({ accel: [], brake: [], turn: [], speed: [], time: [] });
 
   const accelCanvas = useRef(null);
@@ -89,11 +90,13 @@ export default function DriveSensePage() {
     setLastAlert(null);
     bufferRef.current = [];
     eventsRef.current = [];
+    lastSpeedRef.current = 0;
     chartDataRef.current = { accel: [], brake: [], turn: [], speed: [], time: [] };
 
     const startTime = Date.now();
 
     const handleMotion = (e) => {
+      const speed = lastSpeedRef.current || 0;
       const eventData = {
         t: Date.now() - startTime,
         ax: e.accelerationIncludingGravity?.x || 0,
@@ -102,22 +105,17 @@ export default function DriveSensePage() {
         gx: e.rotationRate?.alpha || 0,
         gy: e.rotationRate?.beta || 0,
         gz: e.rotationRate?.gamma || 0,
-        speed: 0,
+        speed,
       };
       bufferRef.current.push(eventData);
       checkThresholds(eventData.ay, eventData.gz, eventData.speed);
       pushToCharts(eventData);
     };
 
-    const handleOrientation = (e) => {
-      if (bufferRef.current.length) {
-        bufferRef.current[bufferRef.current.length - 1].gz = e.gamma || 0;
-      }
-    };
-
     let watchId = null;
     const handleGeo = (pos) => {
-      const speedKmh = (pos.coords.speed || 0) * 3.6;
+      const speedKmh = Math.max(0, (pos.coords.speed || 0) * 3.6);
+      lastSpeedRef.current = speedKmh;
       if (bufferRef.current.length) {
         bufferRef.current[bufferRef.current.length - 1].speed = speedKmh;
       }
@@ -126,7 +124,6 @@ export default function DriveSensePage() {
     };
 
     window.addEventListener('devicemotion', handleMotion);
-    window.addEventListener('deviceorientation', handleOrientation);
     if (gpsEnabled && navigator.geolocation) {
       watchId = navigator.geolocation.watchPosition(
         handleGeo,
@@ -146,7 +143,6 @@ export default function DriveSensePage() {
 
     cleanupRef.current = () => {
       window.removeEventListener('devicemotion', handleMotion);
-      window.removeEventListener('deviceorientation', handleOrientation);
       if (watchId !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchId);
       }

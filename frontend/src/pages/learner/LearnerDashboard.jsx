@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   Calendar,
@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { learnerApi, finesApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../hooks/useToast';
 import { formatDate, formatCurrency, formatTime, getStatusColor } from '../../utils/helpers';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
@@ -20,6 +21,8 @@ import Loader from '../../components/ui/Loader';
 
 export default function LearnerDashboard() {
   const { user } = useAuth();
+  const { addToast } = useToast();
+  const queryClient = useQueryClient();
   const { data, isLoading, error } = useQuery({
     queryKey: ['learnerMe'],
     queryFn: learnerApi.getMe,
@@ -28,6 +31,18 @@ export default function LearnerDashboard() {
   const finesQuery = useQuery({
     queryKey: ['learnerFines'],
     queryFn: finesApi.getAll,
+  });
+
+  const payFine = useMutation({
+    mutationFn: finesApi.pay,
+    onSuccess: () => {
+      addToast('Fine paid successfully', 'success');
+      queryClient.invalidateQueries({ queryKey: ['learnerFines'] });
+      queryClient.invalidateQueries({ queryKey: ['fines'] });
+    },
+    onError: (err) => {
+      addToast(err.message || 'Failed to pay fine', 'error');
+    },
   });
 
   if (isLoading) {
@@ -361,9 +376,21 @@ export default function LearnerDashboard() {
                   <p className="font-semibold text-sm text-slate-900">{f.fine_reason}</p>
                   <p className="text-xs text-slate-500">{formatDate(f.fine_date)} at {formatTime(f.fine_time)} • {f.vehicle_number}</p>
                 </div>
-                <div className="text-right flex flex-col items-end gap-1">
+                <div className="text-right flex flex-col items-end gap-1.5">
                   <span className="font-bold text-warning-600">{formatCurrency(f.fine_amount)}</span>
-                  <Badge variant={f.status === 'paid' ? 'success' : 'warning'} size="sm">{f.status}</Badge>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={f.status === 'paid' ? 'success' : 'warning'} size="sm">{f.status}</Badge>
+                    {f.status === 'pending' && user?.role === 'learner' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={payFine.isPending && payFine.variables === f.id}
+                        onClick={() => payFine.mutate(f.id)}
+                      >
+                        Pay
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

@@ -23,6 +23,10 @@ export default function OfficeDashboard() {
     onSuccess: () => {
       addToast('Lesson marked as completed', 'success');
       queryClient.invalidateQueries({ queryKey: ['officeToday'] });
+      queryClient.invalidateQueries({ queryKey: ['instructorToday'] });
+      queryClient.invalidateQueries({ queryKey: ['adminDashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['learnerMe'] });
+      queryClient.invalidateQueries({ queryKey: ['parentChild'] });
     },
     onError: (err) => {
       addToast(err.message || 'Failed to update booking', 'error');

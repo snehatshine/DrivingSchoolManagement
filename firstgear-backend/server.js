@@ -1019,61 +1019,104 @@ app.get('/api/progress/lesson/:booking_id', (req, res) => {
 // ===== DRIVESENSE SCORE ENDPOINT =====
 app.post('/api/drivesense/score', requireRole('instructor', 'learner', 'admin'), (req, res) => {
   try {
-    const { booking_id, learner_id, events = [] } = req.body || {};
-    if (!booking_id) return res.status(400).json({ error: 'booking_id is required' });
+    const body = req.body || {};
+    const bookingId = body.bookingId || body.booking_id;
+    const learnerId = body.learnerId || body.learner_id;
+    const events = body.events;
 
-    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(booking_id);
+    if (!bookingId) return res.status(400).json({ error: 'bookingId is required' });
+    if (!Array.isArray(events) || events.length === 0) {
+      return res.status(400).json({ error: 'No sensor data' });
+    }
+
+    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
 
     const vehicle = db.prepare('SELECT vehicle_type FROM vehicles WHERE id = ?').get(booking.vehicle_id);
     const speedLimit = vehicle?.vehicle_type === 'scooter' ? 30 : 40;
 
-    let harshBraking = 0;
+    let harshBrake = 0;
     let suddenAccel = 0;
     let sharpTurn = 0;
     let speeding = 0;
+    let maxAx = 0;
+    let maxAy = 0;
+    let maxGz = 0;
+    let maxSpeed = 0;
 
-    for (const e of Array.isArray(events) ? events : []) {
-      if ((e.accel_y ?? 0) < -5) harshBraking += 1;
-      if ((e.accel_y ?? 0) > 4) suddenAccel += 1;
-      if (Math.abs(e.gyro_gamma ?? e.gyro_z ?? 0) > 150) sharpTurn += 1;
-      if ((e.speed ?? 0) > speedLimit) speeding += 1;
+    for (const e of events) {
+      const ax = Number(e.ax ?? e.accel_x ?? 0);
+      const ay = Number(e.ay ?? e.accel_y ?? 0);
+      const gz = Number(e.gz ?? e.gyro_z ?? e.gyro_gamma ?? 0);
+      const speed = Number(e.speed ?? 0);
+
+      maxAx = Math.max(maxAx, Math.abs(ax));
+      maxAy = Math.max(maxAy, Math.abs(ay));
+      maxGz = Math.max(maxGz, Math.abs(gz));
+      maxSpeed = Math.max(maxSpeed, speed);
+
+      // Thresholds (m/s², deg/s, km/h)
+      if (ay < -5) harshBrake += 1;
+      if (ay > 4) suddenAccel += 1;
+      if (Math.abs(gz) > 150) sharpTurn += 1;
+      if (speed > speedLimit) speeding += 1;
     }
 
+    // Scoring: base 100, -5 per incident, clamped to [0, 100]
     const clamp = (n) => Math.max(0, Math.min(100, n));
-    const clutchScore = clamp(100 - suddenAccel * 5);
-    const brakingScore = clamp(100 - harshBraking * 5);
-    const steeringScore = clamp(100 - sharpTurn * 5);
+    const braking = clamp(100 - harshBrake * 5);
+    const clutch = clamp(100 - suddenAccel * 5);
+    const steering = clamp(100 - sharpTurn * 5);
     const speedScore = clamp(100 - speeding * 5);
-    const overallScore = clamp(Math.round((clutchScore + brakingScore + steeringScore + speedScore) / 4));
+    const overall = clamp(Math.round((braking + clutch + steering + speedScore) / 4));
 
-    const id = makeId('DS');
-    const resolvedLearnerId = learner_id || booking.learner_id;
-    db.prepare(`
-      INSERT INTO drivesense_scores (
-        id, booking_id, learner_id, overall_score, clutch_score, braking_score,
-        steering_score, speed_score, harsh_braking_count, sudden_acceleration_count,
-        sharp_turn_count, speeding_incidents, score_date, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      id,
-      booking_id,
-      resolvedLearnerId,
-      overallScore,
-      clutchScore,
-      brakingScore,
-      steeringScore,
-      speedScore,
-      harshBraking,
-      suddenAccel,
-      sharpTurn,
-      speeding,
-      todayDate(),
-      now()
-    );
+    const scoreId = makeId('DS');
+    const resolvedLearnerId = learnerId || booking.learner_id || req.user.learnerId;
 
-    const created = db.prepare('SELECT * FROM drivesense_scores WHERE id = ?').get(id);
-    res.status(201).json(created);
+    const saveTx = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO drivesense_scores (
+          id, booking_id, learner_id, overall_score, clutch_score, braking_score,
+          steering_score, speed_score, harsh_braking_count, sudden_acceleration_count,
+          sharp_turn_count, speeding_incidents, score_date, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, date('now'), datetime('now'))
+      `).run(
+        scoreId,
+        bookingId,
+        resolvedLearnerId,
+        overall,
+        clutch,
+        braking,
+        steering,
+        speedScore,
+        harshBrake,
+        suddenAccel,
+        sharpTurn,
+        speeding
+      );
+
+      db.prepare("UPDATE bookings SET status = 'completed', updated_at = ? WHERE id = ?").run(
+        now(),
+        bookingId
+      );
+    });
+    saveTx();
+
+    const created = db.prepare('SELECT * FROM drivesense_scores WHERE id = ?').get(scoreId);
+    res.status(201).json({
+      ...created,
+      scoreId,
+      overall,
+      speedLimit,
+      breakdown: { clutch, braking, steering, speed: speedScore },
+      incidents: { harshBrake, suddenAccel, sharpTurn, speeding },
+      peaks: {
+        maxAx: Number(maxAx.toFixed(2)),
+        maxAy: Number(maxAy.toFixed(2)),
+        maxGz: Number(maxGz.toFixed(2)),
+        maxSpeed: Number(maxSpeed.toFixed(1)),
+      },
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

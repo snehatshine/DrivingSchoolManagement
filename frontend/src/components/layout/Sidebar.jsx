@@ -43,7 +43,7 @@ const roleNav = {
   learner: [
     { path: '/learner/me', label: 'My Dashboard', icon: LayoutDashboard },
     { path: '/learner/me#drivesense', label: 'DriveSense', icon: Zap },
-    { path: '/learner/me#quizzes', label: 'Quiz Practice', icon: BookOpen },
+    { path: '/learner/quiz', label: 'Quiz Practice', icon: BookOpen },
     { path: '/learner/me#licence', label: 'Licence Status', icon: Award },
     { path: '/learner/me#payments', label: 'Payments', icon: IndianRupee },
   ],

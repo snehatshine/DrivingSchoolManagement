@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import {
   Calendar,
   IndianRupee,
@@ -9,12 +10,15 @@ import {
   Star,
 } from 'lucide-react';
 import { learnerApi } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatCurrency, formatTime, getStatusColor } from '../../utils/helpers';
+import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import Loader from '../../components/ui/Loader';
 
 export default function LearnerDashboard() {
+  const { user } = useAuth();
   const { data, isLoading, error } = useQuery({
     queryKey: ['learnerMe'],
     queryFn: learnerApi.getMe,
@@ -190,6 +194,15 @@ export default function LearnerDashboard() {
             <p className="text-sm text-slate-500 py-6 text-center">
               Take road sign quizzes to check your test readiness.
             </p>
+          )}
+          {user?.role === 'learner' && (
+            <div className="mt-4 pt-3 border-t border-slate-100">
+              <Link to="/learner/quiz">
+                <Button variant="outline" size="sm" className="w-full">
+                  <BookOpen className="w-4 h-4" /> Take Road Sign Quiz
+                </Button>
+              </Link>
+            </div>
           )}
         </Card>
 

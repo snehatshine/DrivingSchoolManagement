@@ -7,8 +7,10 @@ import {
   Star,
   Shield,
   Navigation,
+  BookOpen,
+  Award,
 } from 'lucide-react';
-import { parentApi } from '../../services/api';
+import { parentApi, quizApi } from '../../services/api';
 import { formatDate, formatTime, getStatusColor } from '../../utils/helpers';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -20,6 +22,11 @@ export default function ParentDashboard() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['parentChild', learnerId],
     queryFn: () => parentApi.getChild(learnerId),
+  });
+
+  const quizHistory = useQuery({
+    queryKey: ['quizHistory', learnerId],
+    queryFn: () => quizApi.getHistory(learnerId),
   });
 
   if (isLoading) {
@@ -49,10 +56,19 @@ export default function ParentDashboard() {
     bookings,
     drivesense,
     progress,
+    quizzes = [],
   } = data;
 
   const latestProgress = progress?.[0] || null;
   const latestScore = drivesense?.[0] || null;
+  const quizRecords = quizHistory.data || quizzes;
+  const avgQuiz =
+    quizRecords.length > 0
+      ? Math.round(
+          quizRecords.reduce((sum, q) => sum + q.score_percentage, 0) / quizRecords.length
+        )
+      : 0;
+  const quizReady = quizRecords.length >= 3 && avgQuiz >= 75;
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
@@ -157,7 +173,7 @@ export default function ParentDashboard() {
         </Card>
       </div>
 
-      {/* Lessons History & Licence */}
+      {/* Lessons History, Licence & Quiz History */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card id="lessons" variant="solid" className="p-6 lg:col-span-2">
           <h2 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
@@ -188,33 +204,73 @@ export default function ParentDashboard() {
           )}
         </Card>
 
-        <Card variant="solid" className="p-6">
-          <h2 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
-            <Shield className="w-5 h-5 text-success-600" /> Licence Info
-          </h2>
-          <div className="space-y-3 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-600">Status</span>
-              <Badge variant={learner.has_learners_licence ? 'success' : 'warning'}>
-                {learner.has_learners_licence ? 'LL Issued' : 'Pending'}
-              </Badge>
-            </div>
-            {learner.learners_licence_number && (
+        <div className="space-y-6">
+          <Card variant="solid" className="p-6">
+            <h2 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
+              <Shield className="w-5 h-5 text-success-600" /> Licence Info
+            </h2>
+            <div className="space-y-3 text-sm">
               <div className="flex items-center justify-between">
-                <span className="text-slate-600">Number</span>
+                <span className="text-slate-600">Status</span>
+                <Badge variant={learner.has_learners_licence ? 'success' : 'warning'}>
+                  {learner.has_learners_licence ? 'LL Issued' : 'Pending'}
+                </Badge>
+              </div>
+              {learner.learners_licence_number && (
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-600">Number</span>
+                  <span className="font-medium text-slate-900">
+                    {learner.learners_licence_number}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between">
+                <span className="text-slate-600">Expiry</span>
                 <span className="font-medium text-slate-900">
-                  {learner.learners_licence_number}
+                  {formatDate(learner.learners_licence_expiry_date)}
                 </span>
               </div>
-            )}
-            <div className="flex items-center justify-between">
-              <span className="text-slate-600">Expiry</span>
-              <span className="font-medium text-slate-900">
-                {formatDate(learner.learners_licence_expiry_date)}
-              </span>
             </div>
-          </div>
-        </Card>
+          </Card>
+
+          <Card variant="solid" className="p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-primary-600" /> Quiz History
+              </h2>
+              {quizReady && (
+                <Badge variant="success" size="sm">
+                  <Award className="w-3 h-3" /> Ready
+                </Badge>
+              )}
+            </div>
+            {quizRecords.length > 0 ? (
+              <div className="space-y-2.5">
+                {quizRecords.slice(0, 5).map((q) => (
+                  <div
+                    key={q.id}
+                    className="flex items-center justify-between text-sm p-2.5 rounded-lg bg-slate-50 border border-slate-100"
+                  >
+                    <div>
+                      <span className="text-slate-700 font-medium">{formatDate(q.quiz_date)}</span>
+                      <p className="text-[11px] text-slate-500">
+                        {q.questions_correct}/{q.total_questions} correct
+                      </p>
+                    </div>
+                    <Badge variant={q.score_percentage >= 75 ? 'success' : 'warning'}>
+                      {q.score_percentage}%
+                    </Badge>
+                  </div>
+                ))}
+                <p className="text-xs text-slate-500 text-center pt-1">
+                  Average: <span className="font-semibold text-slate-800">{avgQuiz}%</span>
+                </p>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-500 text-center py-4">No quizzes taken yet.</p>
+            )}
+          </Card>
+        </div>
       </div>
     </div>
   );

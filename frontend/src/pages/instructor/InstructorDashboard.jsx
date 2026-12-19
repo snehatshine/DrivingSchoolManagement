@@ -1,10 +1,16 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Star, Zap, CheckCircle2 } from 'lucide-react';
-import { instructorApi, progressApi, drivesenseApi, bookingApi } from '../../services/api';
+import { Calendar, Star, Zap, CheckCircle2, BookOpen, Award } from 'lucide-react';
+import {
+  instructorApi,
+  progressApi,
+  drivesenseApi,
+  bookingApi,
+  quizApi,
+} from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../hooks/useToast';
-import { formatTime, getStatusColor } from '../../utils/helpers';
+import { formatDate, formatTime, getStatusColor } from '../../utils/helpers';
 import { SKILLS_LIST } from '../../utils/constants';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -19,6 +25,7 @@ export default function InstructorDashboard() {
   const queryClient = useQueryClient();
 
   const [progressModal, setProgressModal] = useState(null);
+  const [selectedLearnerId, setSelectedLearnerId] = useState('');
   const [formData, setFormData] = useState({
     skills_practised: [],
     skill_ratings: {},
@@ -29,6 +36,26 @@ export default function InstructorDashboard() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['instructorToday'],
     queryFn: instructorApi.getToday,
+  });
+
+  const learnerOptions = useMemo(() => {
+    const bookings = data?.bookings || [];
+    const seen = new Set();
+    return bookings
+      .filter((b) => {
+        if (seen.has(b.learner_id)) return false;
+        seen.add(b.learner_id);
+        return true;
+      })
+      .map((b) => ({ value: b.learner_id, label: b.learner_name }));
+  }, [data]);
+
+  const activeLearnerId = selectedLearnerId || learnerOptions[0]?.value || '';
+
+  const quizHistory = useQuery({
+    queryKey: ['quizHistory', activeLearnerId],
+    queryFn: () => quizApi.getHistory(activeLearnerId),
+    enabled: !!activeLearnerId,
   });
 
   const createProgress = useMutation({
@@ -48,7 +75,6 @@ export default function InstructorDashboard() {
       drivesenseApi.submitScore({
         booking_id: booking.id,
         learner_id: booking.learner_id,
-        // Sample simulated sensor stream for quick LAN demo
         events: [
           { accel_y: -6.1, gyro_gamma: 60, speed: 32 },
           { accel_y: 4.5, gyro_gamma: 165, speed: 36 },
@@ -92,6 +118,14 @@ export default function InstructorDashboard() {
   }
 
   const { instructor, stats, bookings } = data;
+  const quizRecords = quizHistory.data || [];
+  const avgQuiz =
+    quizRecords.length > 0
+      ? Math.round(
+          quizRecords.reduce((sum, q) => sum + q.score_percentage, 0) / quizRecords.length
+        )
+      : 0;
+  const quizReady = quizRecords.length >= 3 && avgQuiz >= 75;
 
   const openProgressModal = (booking) => {
     setProgressModal(booking);
@@ -129,7 +163,7 @@ export default function InstructorDashboard() {
       </div>
 
       {/* Lessons List */}
-      <Card variant="solid" className="p-4 sm:p-5">
+      <Card variant="solid" className="p-4 sm:p-5 mb-6">
         {bookings.length === 0 ? (
           <div className="text-center py-12 text-slate-500">
             No lessons scheduled for you today.
@@ -187,6 +221,68 @@ export default function InstructorDashboard() {
         )}
       </Card>
 
+      {/* Learner Quiz History Card */}
+      <Card variant="solid" className="p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-primary-600" /> Quiz History
+            </h2>
+            {quizReady && (
+              <Badge variant="success" size="sm">
+                <Award className="w-3 h-3" /> Test Ready
+              </Badge>
+            )}
+          </div>
+          {learnerOptions.length > 0 && (
+            <div className="w-full sm:w-56">
+              <Select
+                options={learnerOptions}
+                value={activeLearnerId}
+                onChange={(e) => setSelectedLearnerId(e.target.value)}
+                placeholder={null}
+              />
+            </div>
+          )}
+        </div>
+
+        {!activeLearnerId ? (
+          <p className="text-sm text-slate-500 text-center py-6">
+            Schedule a lesson to review a learner&apos;s road sign quiz history.
+          </p>
+        ) : quizHistory.isLoading ? (
+          <div className="py-6 text-center">
+            <Loader size="md" />
+          </div>
+        ) : quizRecords.length === 0 ? (
+          <p className="text-sm text-slate-500 text-center py-6">
+            No quizzes recorded for this learner yet.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {quizRecords.slice(0, 5).map((q) => (
+              <div
+                key={q.id}
+                className="flex items-center justify-between text-sm p-3 rounded-xl bg-slate-50 border border-slate-100"
+              >
+                <div>
+                  <span className="font-medium text-slate-800">{formatDate(q.quiz_date)}</span>
+                  <span className="text-xs text-slate-500 ml-2">
+                    ({q.questions_correct}/{q.total_questions} correct)
+                  </span>
+                </div>
+                <Badge variant={q.score_percentage >= 75 ? 'success' : 'warning'}>
+                  {q.score_percentage}%
+                </Badge>
+              </div>
+            ))}
+            <p className="text-xs text-slate-500 text-right pt-1">
+              Average: <span className="font-semibold text-slate-900">{avgQuiz}%</span>
+            </p>
+          </div>
+        )}
+      </Card>
+
       {/* Progress & DriveSense Modal */}
       <Modal
         isOpen={!!progressModal}
@@ -211,7 +307,6 @@ export default function InstructorDashboard() {
             }}
             className="space-y-5"
           >
-            {/* Quick DriveSense Score Capture */}
             <div className="p-4 rounded-xl bg-primary-50 border border-primary-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-primary-900 flex items-center gap-1.5">

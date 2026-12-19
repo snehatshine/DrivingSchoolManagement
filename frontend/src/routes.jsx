@@ -11,6 +11,7 @@ import AdminDashboard from './pages/admin/AdminDashboard';
 import OfficeDashboard from './pages/office/OfficeDashboard';
 import InstructorDashboard from './pages/instructor/InstructorDashboard';
 import LearnerDashboard from './pages/learner/LearnerDashboard';
+import QuizPage from './pages/learner/QuizPage';
 import ParentDashboard from './pages/parent/ParentDashboard';
 import NotFound from './pages/NotFound';
 
@@ -84,6 +85,14 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allowedRoles={['learner', 'instructor', 'admin']}>
             <LearnerDashboard />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'learner/quiz',
+        element: (
+          <ProtectedRoute allowedRoles={['learner']}>
+            <QuizPage />
           </ProtectedRoute>
         ),
       },

@@ -71,6 +71,15 @@ export const drivesenseApi = {
   submitScore: (data) => api.post('/drivesense/score', data).then((r) => r.data),
 };
 
+// ===== QUIZ API =====
+export const quizApi = {
+  getQuestions: (count = 5) =>
+    api.get('/quiz/questions', { params: { count } }).then((r) => r.data),
+  submit: (data) => api.post('/quiz/submit', data).then((r) => r.data),
+  getHistory: (learnerId) =>
+    api.get(`/quiz/history/${learnerId}`).then((r) => r.data),
+};
+
 // ===== LEARNER API =====
 export const learnerApi = {
   getMe: () => api.get('/learner/me').then((r) => r.data),

@@ -1,14 +1,9 @@
 import axios from 'axios';
 import { getAuthToken } from '../utils/auth';
 
-// Uses VITE_API_BASE when set; otherwise follows the host serving the frontend
-// so LAN access works automatically on any Wi-Fi IP (e.g. http://172.16.191.11:5173 -> :5000/api)
-const DEFAULT_API_BASE =
-  typeof window !== 'undefined'
-    ? `http://${window.location.hostname}:5000/api`
-    : 'http://localhost:5000/api';
-
-const API_BASE = import.meta.env.VITE_API_BASE || DEFAULT_API_BASE;
+// Uses VITE_API_BASE when set; otherwise uses same-origin '/api'
+// which Vite proxies to http://127.0.0.1:5000 (works over HTTPS on phones too).
+const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
 export const api = axios.create({
   baseURL: API_BASE,

@@ -210,24 +210,45 @@ export default function DriveSenseModal({
       }
     }
 
-    // 2) Live camera footage
+    // 2) Live camera footage (with fallback constraints for picky mobile browsers)
     if (navigator.mediaDevices?.getUserMedia) {
+      let stream = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
           audio: false,
         });
+      } catch {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (err) {
+          setCameraError(
+            err?.name === 'NotAllowedError'
+              ? 'Camera permission denied — allow camera access in browser settings and retry.'
+              : 'Camera unavailable on this device — continuing with sensors only.'
+          );
+          console.warn('Camera error:', err);
+        }
+      }
+
+      if (stream) {
         streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          try {
+            await videoRef.current.play();
+          } catch {
+            // Autoplay fallback handled by muted + playsInline
+          }
           setCameraActive(true);
         }
-      } catch (err) {
-        setCameraError('Camera access denied — continuing with sensors only');
-        console.warn('Camera error:', err);
       }
     } else {
-      setCameraError('Camera API unavailable — continuing with sensors only');
+      setCameraError(
+        !window.isSecureContext
+          ? 'Open this app using https:// on your phone so camera & motion sensors are unlocked.'
+          : 'Camera API unavailable in this browser — continuing with sensors only.'
+      );
     }
 
     // 3) Real motion sensors (accelerometer + gyroscope rotation rate)

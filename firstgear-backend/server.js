@@ -1,0 +1,947 @@
+const express = require('express');
+const cors = require('cors');
+const Database = require('better-sqlite3');
+const { z } = require('zod');
+const { DB_PATH, initDatabase } = require('./init-db');
+
+const app = express();
+const db = new Database(DB_PATH);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+// Ensure schema and initial seed data exist (safe for existing databases)
+initDatabase(db, { forceSeed: false });
+
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json());
+
+// Request logging
+app.use((req, res, next) => {
+  console.log(`${new Date().toISOString()} ${req.method} ${req.path}`);
+  next();
+});
+
+// ===== CONSTANTS & HELPERS =====
+const GST_RATE = 0.18;
+const now = () => new Date().toISOString();
+const todayDate = () => new Date().toISOString().split('T')[0];
+
+let lastIdTime = 0;
+let idSeq = 0;
+function makeId(prefix) {
+  const ts = Date.now();
+  if (ts === lastIdTime) {
+    idSeq += 1;
+    return `${prefix}${ts}${idSeq}`;
+  }
+  lastIdTime = ts;
+  idSeq = 0;
+  return `${prefix}${ts}`;
+}
+
+function toBool(val) {
+  return val === null || val === undefined ? val : Boolean(val);
+}
+
+function serializeLearner(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    has_learners_licence: toBool(row.has_learners_licence),
+    wants_home_pickup: toBool(row.wants_home_pickup),
+    wants_woman_instructor: toBool(row.wants_woman_instructor),
+  };
+}
+
+function serializeVehicle(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    is_dual_control: toBool(row.is_dual_control),
+  };
+}
+
+function serializeCourse(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    has_theory: toBool(row.has_theory),
+    has_simulator: toBool(row.has_simulator),
+    includes_rto: toBool(row.includes_rto),
+  };
+}
+
+function serializeBooking(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    counts_as_paid: toBool(row.counts_as_paid),
+    is_extra_lesson: toBool(row.is_extra_lesson),
+    home_pickup: toBool(row.home_pickup),
+  };
+}
+
+function serializePayment(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    is_half_payment: toBool(row.is_half_payment),
+    balance_due_before_test: toBool(row.balance_due_before_test),
+  };
+}
+
+function formatZodError(err) {
+  const issues = err.issues || err.errors || [];
+  const message = issues.length
+    ? issues.map((i) => `${i.path?.join('.') || 'field'}: ${i.message}`).join('; ')
+    : 'Validation failed';
+  return { error: message, details: issues };
+}
+
+function calculateEndTime(startTime, durationMinutes) {
+  const [h, m] = startTime.split(':').map(Number);
+  const total = h * 60 + m + durationMinutes;
+  const nh = Math.floor(total / 60) % 24;
+  const nm = total % 60;
+  return `${String(nh).padStart(2, '0')}:${String(nm).padStart(2, '0')}`;
+}
+
+function getCourseDuration(courseId) {
+  const course = db.prepare('SELECT duration FROM courses WHERE id = ?').get(courseId);
+  return course?.duration || 45;
+}
+
+function checkBookingConflict({
+  instructor_id,
+  vehicle_id,
+  scheduled_date,
+  scheduled_start_time,
+  scheduled_end_time,
+  exclude_id = null,
+}) {
+  let sql = `
+    SELECT id, instructor_id, vehicle_id, scheduled_start_time, scheduled_end_time
+    FROM bookings
+    WHERE scheduled_date = ?
+      AND status = 'scheduled'
+      AND (instructor_id = ? OR vehicle_id = ?)
+      AND scheduled_start_time < ?
+      AND scheduled_end_time > ?
+  `;
+  const params = [scheduled_date, instructor_id, vehicle_id, scheduled_end_time, scheduled_start_time];
+  if (exclude_id) {
+    sql += ' AND id != ?';
+    params.push(exclude_id);
+  }
+  return db.prepare(sql).get(...params);
+}
+
+// ===== VALIDATION SCHEMAS =====
+const optionalString = z.string().nullable().optional();
+
+const learnerFields = {
+  full_name: z.string().min(2),
+  phone: z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number'),
+  email: z.string().email().nullable().optional().or(z.literal('')),
+  age: z.coerce.number().int().min(16).max(75),
+  address: z.string().min(5),
+  id_proof_path: optionalString,
+  address_proof_path: optionalString,
+  photo_path: optionalString,
+  has_learners_licence: z.boolean().default(false),
+  learners_licence_number: optionalString,
+  learners_licence_issue_date: optionalString,
+  learners_licence_expiry_date: optionalString,
+  preferred_vehicle_type: z.enum(['two_wheeler', 'car']),
+  wants_home_pickup: z.boolean().default(false),
+  wants_woman_instructor: z.boolean().default(false),
+  course_id: z.coerce.number().int().nullable().optional(),
+  enrolled_course_id: z.coerce.number().int().nullable().optional(),
+  status: z.enum(['enquiry', 'trial', 'enrolled', 'completed', 'dropped']).optional(),
+  enrolment_date: optionalString,
+};
+
+const learnerCreateSchema = z
+  .object(learnerFields)
+  .refine((d) => !(d.preferred_vehicle_type === 'car' && d.age < 18), {
+    message: 'Must be at least 18 years old for a car course',
+    path: ['age'],
+  });
+
+const learnerUpdateSchema = z.object(learnerFields).partial();
+
+const bookingBaseSchema = z.object({
+  learner_id: z.string().min(1),
+  instructor_id: z.string().min(1),
+  vehicle_id: z.string().min(1),
+  course_id: z.coerce.number().int(),
+  lesson_number: z.coerce.number().int().min(1),
+  scheduled_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+  scheduled_start_time: z.string().regex(/^\d{2}:\d{2}$/, 'Time must be HH:MM'),
+  scheduled_end_time: z.string().regex(/^\d{2}:\d{2}$/, 'Time must be HH:MM').optional(),
+  status: z.enum(['scheduled', 'completed', 'cancelled', 'rescheduled', 'no_show']).optional(),
+  is_extra_lesson: z.boolean().default(false),
+  home_pickup: z.boolean().default(false),
+  pickup_address: optionalString,
+});
+
+const bookingUpdateSchema = bookingBaseSchema.partial();
+
+const paymentCreateSchema = z.object({
+  learner_id: z.string().min(1),
+  course_id: z.coerce.number().int(),
+  amount_school_fee: z.coerce.number().positive(),
+  amount_govt_fee: z.coerce.number().min(0).default(0),
+  payment_mode: z.enum(['cash', 'card', 'upi', 'mixed']),
+  is_half_payment: z.boolean().default(true),
+  payment_date: optionalString,
+});
+
+const paymentUpdateSchema = z.object({
+  amount_paid: z.coerce.number().min(0).optional(),
+  payment_mode: z.enum(['cash', 'card', 'upi', 'mixed']).optional(),
+  payment_date: optionalString,
+  is_half_payment: z.boolean().optional(),
+  balance_due_before_test: z.boolean().optional(),
+  status: z.enum(['pending', 'partial', 'paid', 'overdue']).optional(),
+});
+
+// ===== LEARNER ENDPOINTS =====
+app.get('/api/learners', (req, res) => {
+  try {
+    const { search, status, page = 1, perPage = 100 } = req.query;
+    const limit = Math.max(1, Number(perPage) || 100);
+    const offset = Math.max(0, (Number(page) || 1) - 1) * limit;
+
+    let where = ' WHERE 1=1';
+    const filterParams = [];
+    if (search) {
+      where += ' AND (full_name LIKE ? OR phone LIKE ?)';
+      filterParams.push(`%${search}%`, `%${search}%`);
+    }
+    if (status) {
+      where += ' AND status = ?';
+      filterParams.push(status);
+    }
+
+    const rows = db
+      .prepare(`SELECT * FROM learners${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
+      .all(...filterParams, limit, offset);
+    const total = db
+      .prepare(`SELECT COUNT(*) as count FROM learners${where}`)
+      .get(...filterParams).count;
+
+    res.json({ data: rows.map(serializeLearner), total });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/learners/:id', (req, res) => {
+  try {
+    const learner = db.prepare('SELECT * FROM learners WHERE id = ?').get(req.params.id);
+    if (!learner) return res.status(404).json({ error: 'Learner not found' });
+    res.json(serializeLearner(learner));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/learners', (req, res) => {
+  try {
+    const data = learnerCreateSchema.parse(req.body);
+    const courseId = data.enrolled_course_id ?? data.course_id ?? null;
+
+    if (courseId !== null) {
+      const course = db.prepare('SELECT id FROM courses WHERE id = ?').get(courseId);
+      if (!course) return res.status(400).json({ error: 'Invalid course selected' });
+    }
+
+    const id = makeId('L');
+    const status = data.status || (courseId ? 'enrolled' : 'enquiry');
+    const enrolmentDate =
+      data.enrolment_date !== undefined
+        ? data.enrolment_date || null
+        : courseId
+        ? todayDate()
+        : null;
+    const timestamp = now();
+
+    db.prepare(`
+      INSERT INTO learners (
+        id, full_name, phone, email, age, address,
+        id_proof_path, address_proof_path, photo_path,
+        has_learners_licence, learners_licence_number, learners_licence_issue_date, learners_licence_expiry_date,
+        preferred_vehicle_type, wants_home_pickup, wants_woman_instructor,
+        enrolled_course_id, status, enrolment_date, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.full_name.trim(),
+      data.phone.trim(),
+      data.email || null,
+      data.age,
+      data.address.trim(),
+      data.id_proof_path || null,
+      data.address_proof_path || null,
+      data.photo_path || null,
+      data.has_learners_licence ? 1 : 0,
+      data.learners_licence_number || null,
+      data.learners_licence_issue_date || null,
+      data.learners_licence_expiry_date || null,
+      data.preferred_vehicle_type,
+      data.wants_home_pickup ? 1 : 0,
+      data.wants_woman_instructor ? 1 : 0,
+      courseId,
+      status,
+      enrolmentDate,
+      timestamp,
+      timestamp
+    );
+
+    const learner = db.prepare('SELECT * FROM learners WHERE id = ?').get(id);
+    res.status(201).json(serializeLearner(learner));
+  } catch (err) {
+    if (err.name === 'ZodError') return res.status(400).json(formatZodError(err));
+    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      return res.status(409).json({ error: 'Phone number already exists' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/learners/:id', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT * FROM learners WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Learner not found' });
+
+    const data = learnerUpdateSchema.parse(req.body);
+    const fields = [];
+    const params = [];
+
+    for (const [key, value] of Object.entries(data)) {
+      if (value === undefined) continue;
+      const col = key === 'course_id' ? 'enrolled_course_id' : key;
+      if (col === 'enrolled_course_id' && data.enrolled_course_id !== undefined && key === 'course_id') {
+        continue;
+      }
+      if (col === 'enrolled_course_id' && value !== null) {
+        const course = db.prepare('SELECT id FROM courses WHERE id = ?').get(value);
+        if (!course) return res.status(400).json({ error: 'Invalid course selected' });
+      }
+      fields.push(`${col} = ?`);
+      if (typeof value === 'boolean') {
+        params.push(value ? 1 : 0);
+      } else if (col === 'email' && value === '') {
+        params.push(null);
+      } else {
+        params.push(value);
+      }
+    }
+
+    if (fields.length === 0) return res.json(serializeLearner(existing));
+
+    fields.push('updated_at = ?');
+    params.push(now(), req.params.id);
+    db.prepare(`UPDATE learners SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+
+    const updated = db.prepare('SELECT * FROM learners WHERE id = ?').get(req.params.id);
+    res.json(serializeLearner(updated));
+  } catch (err) {
+    if (err.name === 'ZodError') return res.status(400).json(formatZodError(err));
+    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+      return res.status(409).json({ error: 'Phone number already exists' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/learners/:id', (req, res) => {
+  try {
+    const result = db.prepare('DELETE FROM learners WHERE id = ?').run(req.params.id);
+    if (result.changes === 0) return res.status(404).json({ error: 'Learner not found' });
+    res.status(204).send();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== BOOKING ENDPOINTS =====
+app.get('/api/bookings', (req, res) => {
+  try {
+    const { date, instructor_id, vehicle_id, status, page = 1, perPage = 50 } = req.query;
+    const limit = Math.max(1, Number(perPage) || 50);
+    const offset = Math.max(0, (Number(page) || 1) - 1) * limit;
+
+    let where = ' WHERE 1=1';
+    const filterParams = [];
+    if (date) {
+      where += ' AND b.scheduled_date = ?';
+      filterParams.push(date);
+    }
+    if (instructor_id) {
+      where += ' AND b.instructor_id = ?';
+      filterParams.push(instructor_id);
+    }
+    if (vehicle_id) {
+      where += ' AND b.vehicle_id = ?';
+      filterParams.push(vehicle_id);
+    }
+    if (status) {
+      where += ' AND b.status = ?';
+      filterParams.push(status);
+    }
+
+    const rows = db
+      .prepare(`
+        SELECT b.*,
+               l.full_name as learner_name,
+               l.phone as learner_phone,
+               i.full_name as instructor_name,
+               v.vehicle_number,
+               v.vehicle_type,
+               c.name as course_name
+        FROM bookings b
+        JOIN learners l ON b.learner_id = l.id
+        JOIN instructors i ON b.instructor_id = i.id
+        JOIN vehicles v ON b.vehicle_id = v.id
+        JOIN courses c ON b.course_id = c.id
+        ${where}
+        ORDER BY b.scheduled_date, b.scheduled_start_time
+        LIMIT ? OFFSET ?
+      `)
+      .all(...filterParams, limit, offset);
+
+    const total = db
+      .prepare(`SELECT COUNT(*) as count FROM bookings b${where}`)
+      .get(...filterParams).count;
+
+    res.json({ data: rows.map(serializeBooking), total });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/bookings/calendar', (req, res) => {
+  try {
+    const { from, to } = req.query;
+    if (!from || !to) return res.status(400).json({ error: 'from and to query params required' });
+
+    const rows = db
+      .prepare(`
+        SELECT b.*,
+               l.full_name as learner_name,
+               i.full_name as instructor_name,
+               v.vehicle_number,
+               v.vehicle_type,
+               c.name as course_name
+        FROM bookings b
+        JOIN learners l ON b.learner_id = l.id
+        JOIN instructors i ON b.instructor_id = i.id
+        JOIN vehicles v ON b.vehicle_id = v.id
+        JOIN courses c ON b.course_id = c.id
+        WHERE b.scheduled_date BETWEEN ? AND ?
+        ORDER BY b.scheduled_date, b.scheduled_start_time
+      `)
+      .all(from, to);
+
+    res.json(rows.map(serializeBooking));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/bookings', (req, res) => {
+  try {
+    const data = bookingBaseSchema.parse(req.body);
+
+    // Ensure referenced entities exist
+    if (!db.prepare('SELECT id FROM learners WHERE id = ?').get(data.learner_id)) {
+      return res.status(404).json({ error: 'Learner not found' });
+    }
+    if (!db.prepare('SELECT id FROM instructors WHERE id = ?').get(data.instructor_id)) {
+      return res.status(404).json({ error: 'Instructor not found' });
+    }
+    if (!db.prepare('SELECT id FROM vehicles WHERE id = ?').get(data.vehicle_id)) {
+      return res.status(404).json({ error: 'Vehicle not found' });
+    }
+    if (!db.prepare('SELECT id FROM courses WHERE id = ?').get(data.course_id)) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+
+    const duration = getCourseDuration(data.course_id);
+    const endTime = calculateEndTime(data.scheduled_start_time, duration);
+
+    const conflict = checkBookingConflict({
+      instructor_id: data.instructor_id,
+      vehicle_id: data.vehicle_id,
+      scheduled_date: data.scheduled_date,
+      scheduled_start_time: data.scheduled_start_time,
+      scheduled_end_time: endTime,
+    });
+    if (conflict) {
+      const resource = conflict.instructor_id === data.instructor_id ? 'Instructor' : 'Vehicle';
+      return res.status(409).json({
+        error: `Conflict detected: ${resource} is already booked (${conflict.scheduled_start_time}–${conflict.scheduled_end_time}) on ${data.scheduled_date}.`,
+      });
+    }
+
+    const id = makeId('B');
+    const timestamp = now();
+    db.prepare(`
+      INSERT INTO bookings (
+        id, learner_id, instructor_id, vehicle_id, course_id, lesson_number,
+        scheduled_date, scheduled_start_time, scheduled_end_time, status,
+        is_extra_lesson, home_pickup, pickup_address, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.learner_id,
+      data.instructor_id,
+      data.vehicle_id,
+      data.course_id,
+      data.lesson_number,
+      data.scheduled_date,
+      data.scheduled_start_time,
+      endTime,
+      data.is_extra_lesson ? 1 : 0,
+      data.home_pickup ? 1 : 0,
+      data.pickup_address || null,
+      timestamp,
+      timestamp
+    );
+
+    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(id);
+    res.status(201).json(serializeBooking(booking));
+  } catch (err) {
+    if (err.name === 'ZodError') return res.status(400).json(formatZodError(err));
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/bookings/:id', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Booking not found' });
+
+    const data = bookingUpdateSchema.parse(req.body);
+    const nextDate = data.scheduled_date || existing.scheduled_date;
+    const nextStart = data.scheduled_start_time || existing.scheduled_start_time;
+    const nextCourseId = data.course_id || existing.course_id;
+    const nextInstructorId = data.instructor_id || existing.instructor_id;
+    const nextVehicleId = data.vehicle_id || existing.vehicle_id;
+    const nextStatus = data.status || existing.status;
+
+    if (
+      data.scheduled_date ||
+      data.scheduled_start_time ||
+      data.course_id ||
+      data.instructor_id ||
+      data.vehicle_id ||
+      data.status === 'scheduled'
+    ) {
+      const duration = getCourseDuration(nextCourseId);
+      const nextEnd = calculateEndTime(nextStart, duration);
+
+      if (nextStatus === 'scheduled') {
+        const conflict = checkBookingConflict({
+          instructor_id: nextInstructorId,
+          vehicle_id: nextVehicleId,
+          scheduled_date: nextDate,
+          scheduled_start_time: nextStart,
+          scheduled_end_time: nextEnd,
+          exclude_id: req.params.id,
+        });
+        if (conflict) {
+          const resource = conflict.instructor_id === nextInstructorId ? 'Instructor' : 'Vehicle';
+          return res.status(409).json({
+            error: `Conflict detected: ${resource} is already booked (${conflict.scheduled_start_time}–${conflict.scheduled_end_time}) on ${nextDate}.`,
+          });
+        }
+      }
+      data.scheduled_end_time = nextEnd;
+    }
+
+    const fields = [];
+    const params = [];
+    for (const [key, value] of Object.entries(data)) {
+      if (value === undefined) continue;
+      fields.push(`${key} = ?`);
+      if (typeof value === 'boolean') {
+        params.push(value ? 1 : 0);
+      } else if (key === 'pickup_address' && value === '') {
+        params.push(null);
+      } else {
+        params.push(value);
+      }
+    }
+
+    if (fields.length === 0) return res.json(serializeBooking(existing));
+
+    fields.push('updated_at = ?');
+    params.push(now(), req.params.id);
+    db.prepare(`UPDATE bookings SET ${fields.join(', ')} WHERE id = ?`).run(...params);
+
+    const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
+    res.json(serializeBooking(updated));
+  } catch (err) {
+    if (err.name === 'ZodError') return res.status(400).json(formatZodError(err));
+    if (err.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
+      return res.status(400).json({ error: 'Referenced learner, instructor, vehicle, or course does not exist' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/bookings/:id/cancel', (req, res) => {
+  try {
+    const { cancelled_by, cancellation_reason } = req.body || {};
+    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+    const lessonTime = new Date(`${booking.scheduled_date}T${booking.scheduled_start_time}`);
+    const hoursBefore = Number(((lessonTime - new Date()) / (1000 * 60 * 60)).toFixed(1));
+    const countsAsPaid = hoursBefore < 3 ? 1 : 0;
+
+    db.prepare(`
+      UPDATE bookings
+      SET status = 'cancelled',
+          cancelled_by = ?,
+          cancellation_reason = ?,
+          cancelled_within_hours = ?,
+          counts_as_paid = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      cancelled_by || 'Office',
+      cancellation_reason || 'Cancelled via dashboard',
+      hoursBefore,
+      countsAsPaid,
+      now(),
+      req.params.id
+    );
+
+    const updated = db.prepare('SELECT * FROM bookings WHERE id = ?').get(req.params.id);
+    res.json(serializeBooking(updated));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.delete('/api/bookings/:id', (req, res) => {
+  try {
+    const result = db.prepare('DELETE FROM bookings WHERE id = ?').run(req.params.id);
+    if (result.changes === 0) return res.status(404).json({ error: 'Booking not found' });
+    res.status(204).send();
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== INSTRUCTOR ENDPOINTS =====
+app.get('/api/instructors', (req, res) => {
+  try {
+    const data = db.prepare('SELECT * FROM instructors ORDER BY full_name').all();
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/instructors/:id/payout', (req, res) => {
+  try {
+    const ins = db.prepare('SELECT * FROM instructors WHERE id = ?').get(req.params.id);
+    if (!ins) return res.status(404).json({ error: 'Instructor not found' });
+    res.json({
+      total_hours_taught: ins.total_hours_taught,
+      hourly_rate: ins.hourly_rate,
+      payout_amount: ins.total_hours_taught * ins.hourly_rate,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== VEHICLE ENDPOINTS =====
+app.get('/api/vehicles', (req, res) => {
+  try {
+    const rows = db.prepare('SELECT * FROM vehicles ORDER BY vehicle_number').all();
+    res.json(rows.map(serializeVehicle));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/vehicles/:id/breakdown', (req, res) => {
+  try {
+    const result = db
+      .prepare("UPDATE vehicles SET status = 'broken_down', updated_at = ? WHERE id = ?")
+      .run(now(), req.params.id);
+    if (result.changes === 0) return res.status(404).json({ error: 'Vehicle not found' });
+    const vehicle = db.prepare('SELECT * FROM vehicles WHERE id = ?').get(req.params.id);
+    res.json(serializeVehicle(vehicle));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== COURSES ENDPOINT =====
+app.get('/api/courses', (req, res) => {
+  try {
+    const rows = db.prepare('SELECT * FROM courses ORDER BY id').all();
+    res.json(rows.map(serializeCourse));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== PAYMENT ENDPOINTS =====
+app.get('/api/payments', (req, res) => {
+  try {
+    const { learner_id } = req.query;
+    let sql = 'SELECT * FROM payments WHERE 1=1';
+    const params = [];
+    if (learner_id) {
+      sql += ' AND learner_id = ?';
+      params.push(learner_id);
+    }
+    sql += ' ORDER BY created_at DESC';
+    const rows = db.prepare(sql).all(...params);
+    res.json({ data: rows.map(serializePayment), total: rows.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/payments/learner/:learner_id', (req, res) => {
+  try {
+    const rows = db
+      .prepare('SELECT * FROM payments WHERE learner_id = ? ORDER BY created_at DESC')
+      .all(req.params.learner_id);
+    res.json(rows.map(serializePayment));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/payments/dues', (req, res) => {
+  try {
+    const rows = db
+      .prepare(`
+        SELECT p.*,
+               l.full_name as learner_full_name,
+               l.phone as learner_phone,
+               c.name as course_name
+        FROM payments p
+        JOIN learners l ON p.learner_id = l.id
+        JOIN courses c ON p.course_id = c.id
+        WHERE p.status != 'paid'
+        ORDER BY p.created_at
+      `)
+      .all();
+
+    const data = rows.map(({ learner_full_name, learner_phone, course_name, ...p }) => ({
+      ...serializePayment(p),
+      full_name: learner_full_name,
+      phone: learner_phone,
+      learner: { id: p.learner_id, full_name: learner_full_name, phone: learner_phone },
+      course: { id: p.course_id, name: course_name },
+    }));
+
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/payments', (req, res) => {
+  try {
+    const data = paymentCreateSchema.parse(req.body);
+    if (!db.prepare('SELECT id FROM learners WHERE id = ?').get(data.learner_id)) {
+      return res.status(404).json({ error: 'Learner not found' });
+    }
+    if (!db.prepare('SELECT id FROM courses WHERE id = ?').get(data.course_id)) {
+      return res.status(404).json({ error: 'Course not found' });
+    }
+
+    const gstAmount = Math.round(data.amount_school_fee * GST_RATE);
+    const totalAmount = data.amount_school_fee + data.amount_govt_fee + gstAmount;
+    const amountPaid = data.is_half_payment ? Math.round(totalAmount / 2) : totalAmount;
+    const amountDue = Math.max(0, totalAmount - amountPaid);
+    const status = amountDue === 0 ? 'paid' : amountPaid > 0 ? 'partial' : 'pending';
+    const paymentDate =
+      data.payment_date !== undefined
+        ? data.payment_date || null
+        : data.is_half_payment
+        ? null
+        : todayDate();
+
+    const id = makeId('P');
+    const timestamp = now();
+    db.prepare(`
+      INSERT INTO payments (
+        id, learner_id, course_id, amount_school_fee, amount_govt_fee,
+        gst_amount, total_amount, amount_paid, amount_due, payment_mode,
+        is_half_payment, balance_due_before_test, status, payment_date,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.learner_id,
+      data.course_id,
+      data.amount_school_fee,
+      data.amount_govt_fee,
+      gstAmount,
+      totalAmount,
+      amountPaid,
+      amountDue,
+      data.payment_mode,
+      data.is_half_payment ? 1 : 0,
+      amountDue > 0 ? 1 : 0,
+      status,
+      paymentDate,
+      timestamp,
+      timestamp
+    );
+
+    const payment = db.prepare('SELECT * FROM payments WHERE id = ?').get(id);
+    res.status(201).json(serializePayment(payment));
+  } catch (err) {
+    if (err.name === 'ZodError') return res.status(400).json(formatZodError(err));
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/payments/:id', (req, res) => {
+  try {
+    const existing = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Payment not found' });
+
+    const data = paymentUpdateSchema.parse(req.body);
+    const amountPaid = data.amount_paid ?? existing.amount_paid;
+    const amountDue = Math.max(0, existing.total_amount - amountPaid);
+    const status =
+      data.status ||
+      (amountPaid >= existing.total_amount ? 'paid' : amountPaid > 0 ? 'partial' : 'pending');
+    const paymentDate =
+      data.payment_date !== undefined
+        ? data.payment_date || null
+        : status === 'paid' && !existing.payment_date
+        ? todayDate()
+        : existing.payment_date;
+
+    db.prepare(`
+      UPDATE payments
+      SET amount_paid = ?,
+          amount_due = ?,
+          payment_mode = ?,
+          is_half_payment = ?,
+          balance_due_before_test = ?,
+          status = ?,
+          payment_date = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      amountPaid,
+      amountDue,
+      data.payment_mode ?? existing.payment_mode,
+      data.is_half_payment !== undefined ? (data.is_half_payment ? 1 : 0) : existing.is_half_payment,
+      data.balance_due_before_test !== undefined
+        ? data.balance_due_before_test ? 1 : 0
+        : amountDue > 0 ? 1 : 0,
+      status,
+      paymentDate,
+      now(),
+      req.params.id
+    );
+
+    const updated = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
+    res.json(serializePayment(updated));
+  } catch (err) {
+    if (err.name === 'ZodError') return res.status(400).json(formatZodError(err));
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== DASHBOARD ENDPOINTS =====
+app.get('/api/dashboard/summary', (req, res) => {
+  try {
+    const enrolledLearners = db
+      .prepare("SELECT COUNT(*) as count FROM learners WHERE status = 'enrolled'")
+      .get().count;
+    const totalRevenue = db
+      .prepare('SELECT COALESCE(SUM(amount_paid), 0) as total FROM payments')
+      .get().total;
+    const pendingDues = db
+      .prepare("SELECT COALESCE(SUM(amount_due), 0) as total FROM payments WHERE status != 'paid'")
+      .get().total;
+    const totalLearners = db.prepare('SELECT COUNT(*) as count FROM learners').get().count;
+    const conversionRate = totalLearners > 0 ? (enrolledLearners / totalLearners) * 100 : 0;
+
+    res.json({
+      total_learners: enrolledLearners,
+      total_revenue: totalRevenue,
+      pending_dues: pendingDues,
+      enquiries_converted: totalLearners,
+      conversion_rate: Number(conversionRate.toFixed(1)),
+      pass_rate: 78.5, // Static until licence_events module is added
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/dashboard/income', (req, res) => {
+  try {
+    // Scalar subqueries prevent JOIN multiplication between payments and bookings
+    const data = db
+      .prepare(`
+        SELECT c.name as course_name,
+               COALESCE((SELECT SUM(p.amount_paid) FROM payments p WHERE p.course_id = c.id), 0) as revenue,
+               COALESCE((SELECT COUNT(*) FROM bookings b WHERE b.course_id = c.id AND b.status = 'completed'), 0) as lesson_count
+        FROM courses c
+        ORDER BY c.id
+      `)
+      .all();
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/dashboard/vehicle-costs', (req, res) => {
+  try {
+    const data = db
+      .prepare(`
+        SELECT vehicle_number,
+               vehicle_type,
+               service_cost_total as service_cost,
+               fuel_cost_total as fuel_cost,
+               (service_cost_total + fuel_cost_total) as total_cost
+        FROM vehicles
+        ORDER BY vehicle_number
+      `)
+      .all();
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== HEALTH CHECK =====
+app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: now() }));
+
+// ===== 404 =====
+app.use((req, res) => res.status(404).json({ error: 'Not found' }));
+
+// ===== ERROR HANDLER =====
+app.use((err, req, res, _next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`FirstGear Drive API running on http://0.0.0.0:${PORT}`);
+  console.log(`Health check: http://0.0.0.0:${PORT}/api/health`);
+});

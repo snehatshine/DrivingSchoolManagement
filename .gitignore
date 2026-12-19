@@ -10,3 +10,8 @@ dist-ssr/
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# SQLite runtime database files
+*.db
+*.db-wal
+*.db-shm

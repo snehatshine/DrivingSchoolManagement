@@ -1,9 +1,5 @@
 # FirstGear Drive — Driving School Management System
-
-**Hackathon Abstract & Project Proposal**
-
 ---
-
 ## 1. Executive Summary
 
 FirstGear Drive is a unified web platform that digitises a driving school's operations — from learner enrolment to licence test day and billing. It replaces WhatsApp chats, whiteboard timetables, and paper files with a single system that handles scheduling, progress tracking, licence management, vehicle operations, and finance. Built for FirstGear Driving School in Pune (120 learners/month, 12 cars, 6 scooters, 10 instructors, four course types).

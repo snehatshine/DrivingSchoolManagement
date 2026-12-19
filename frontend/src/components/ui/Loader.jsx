@@ -1,10 +1,12 @@
-export default function Loader({ size = 'md', className = '' }) {
+export default function Loader({ size = 'md', overlay = false, label = 'Loading...', className = '' }) {
   const sizes = { sm: 'w-4 h-4', md: 'w-8 h-8', lg: 'w-12 h-12', xl: 'w-16 h-16' };
-  return (
+  const spinner = (
     <svg
       className={`${sizes[size] || sizes.md} animate-spin text-primary-600 inline-block ${className}`}
       viewBox="0 0 24 24"
       fill="none"
+      role="status"
+      aria-label={label}
     >
       <circle
         className="opacity-25"
@@ -21,4 +23,17 @@ export default function Loader({ size = 'md', className = '' }) {
       />
     </svg>
   );
+
+  if (overlay) {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950/40 backdrop-blur-sm">
+        <div className="bg-white/95 rounded-2xl p-6 shadow-xl flex flex-col items-center gap-3">
+          {spinner}
+          {label && <p className="text-sm font-medium text-slate-700">{label}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  return spinner;
 }

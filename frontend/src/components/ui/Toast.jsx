@@ -27,16 +27,31 @@ export function ToastContainer() {
         return (
           <div
             key={t.id}
+            role="status"
             className={`flex items-start gap-3 p-4 rounded-xl border backdrop-blur-md shadow-xl animate-slide-up ${
               styles[t.type] || styles.info
             }`}
           >
             <Icon className="w-5 h-5 mt-0.5 flex-shrink-0" />
-            <p className="text-sm font-medium flex-1 leading-snug">{t.message}</p>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium leading-snug">{t.message}</p>
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.action.onClick?.();
+                    removeToast(t.id);
+                  }}
+                  className="mt-1.5 text-xs font-semibold underline underline-offset-2 opacity-90 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded"
+                >
+                  {t.action.label}
+                </button>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => removeToast(t.id)}
-              className="opacity-70 hover:opacity-100 transition-opacity"
+              className="opacity-70 hover:opacity-100 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded"
               aria-label="Dismiss notification"
             >
               <X className="w-4 h-4" />

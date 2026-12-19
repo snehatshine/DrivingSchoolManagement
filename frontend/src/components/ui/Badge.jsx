@@ -1,4 +1,4 @@
-export default function Badge({ children, variant = 'default', className = '', dot }) {
+export default function Badge({ children, variant = 'default', size = 'md', className = '', dot }) {
   const variants = {
     default: 'bg-slate-100 text-slate-700 border-slate-200',
     primary: 'bg-primary-100 text-primary-700 border-primary-200',
@@ -9,11 +9,17 @@ export default function Badge({ children, variant = 'default', className = '', d
     purple: 'bg-purple-100 text-purple-700 border-purple-200',
   };
 
+  const sizes = {
+    sm: 'px-2 py-0.5 text-[11px]',
+    md: 'px-2.5 py-0.5 text-xs',
+    lg: 'px-3 py-1 text-sm',
+  };
+
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border whitespace-nowrap ${
-        variants[variant] || variants.default
-      } ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full font-semibold border whitespace-nowrap ${
+        sizes[size] || sizes.md
+      } ${variants[variant] || variants.default} ${className}`}
     >
       {dot && (
         <span

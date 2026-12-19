@@ -15,6 +15,7 @@ import {
   MapPin,
   Users2,
   BarChart3,
+  AlertTriangle,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../hooks/useToast';
@@ -28,12 +29,14 @@ const roleNav = {
     { path: '/enrolment', label: 'Enrolment', icon: UserPlus },
     { path: '/bookings', label: 'All Bookings', icon: Calendar },
     { path: '/learners', label: 'Learners', icon: Users },
+    { path: '/admin/fines', label: 'Fines', icon: AlertTriangle },
     { path: '/parent/L001', label: 'Parent Preview', icon: Users2 },
   ],
   office: [
     { path: '/office/bookings', label: "Today's Schedule", icon: Briefcase },
     { path: '/bookings', label: 'All Bookings', icon: Calendar },
     { path: '/learners', label: 'Learners', icon: Users },
+    { path: '/admin/fines', label: 'Fines', icon: AlertTriangle },
     { path: '/enrolment', label: 'New Enrolment', icon: UserPlus },
   ],
   instructor: [

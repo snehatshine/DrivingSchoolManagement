@@ -8,8 +8,10 @@ import Bookings from './pages/Bookings';
 import Learners from './pages/Learners';
 import Dashboard from './pages/Dashboard';
 import AdminDashboard from './pages/admin/AdminDashboard';
+import FinesPage from './pages/admin/FinesPage';
 import OfficeDashboard from './pages/office/OfficeDashboard';
 import InstructorDashboard from './pages/instructor/InstructorDashboard';
+import DriveSensePage from './pages/instructor/DriveSensePage';
 import LearnerDashboard from './pages/learner/LearnerDashboard';
 import QuizPage from './pages/learner/QuizPage';
 import ParentDashboard from './pages/parent/ParentDashboard';
@@ -65,6 +67,14 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: 'admin/fines',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'office']}>
+            <FinesPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
         path: 'office/bookings',
         element: (
           <ProtectedRoute allowedRoles={['admin', 'office']}>
@@ -77,6 +87,14 @@ export const router = createBrowserRouter([
         element: (
           <ProtectedRoute allowedRoles={['instructor', 'admin']}>
             <InstructorDashboard />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'instructor/drivesense/:bookingId',
+        element: (
+          <ProtectedRoute allowedRoles={['instructor', 'admin']}>
+            <DriveSensePage />
           </ProtectedRoute>
         ),
       },

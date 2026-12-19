@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { Calendar, Star, Zap, CheckCircle2, BookOpen, Award } from 'lucide-react';
 import {
   instructorApi,
@@ -20,6 +21,7 @@ import Modal from '../../components/ui/Modal';
 import Loader from '../../components/ui/Loader';
 
 export default function InstructorDashboard() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { addToast } = useToast();
   const queryClient = useQueryClient();
@@ -196,8 +198,15 @@ export default function InstructorDashboard() {
                   <Badge className={getStatusColor(b.status, 'booking')}>{b.status}</Badge>
                   {b.status === 'scheduled' && (
                     <>
-                      <Button onClick={() => openProgressModal(b)} variant="primary" size="sm">
-                        <Zap className="w-4 h-4" /> DriveSense & Log
+                      <Button
+                        onClick={() => navigate(`/instructor/drivesense/${b.id}`)}
+                        variant="primary"
+                        size="sm"
+                      >
+                        <Zap className="w-4 h-4" /> DriveSense
+                      </Button>
+                      <Button onClick={() => openProgressModal(b)} variant="outline" size="sm">
+                        <Star className="w-4 h-4" /> Log Progress
                       </Button>
                       <Button
                         onClick={() => markComplete.mutate(b.id)}

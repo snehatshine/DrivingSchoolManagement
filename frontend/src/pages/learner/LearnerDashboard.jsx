@@ -8,8 +8,9 @@ import {
   Shield,
   MapPin,
   Star,
+  AlertTriangle,
 } from 'lucide-react';
-import { learnerApi } from '../../services/api';
+import { learnerApi, finesApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatCurrency, formatTime, getStatusColor } from '../../utils/helpers';
 import Button from '../../components/ui/Button';
@@ -22,6 +23,11 @@ export default function LearnerDashboard() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['learnerMe'],
     queryFn: learnerApi.getMe,
+  });
+
+  const finesQuery = useQuery({
+    queryKey: ['learnerFines'],
+    queryFn: finesApi.getAll,
   });
 
   if (isLoading) {
@@ -340,6 +346,31 @@ export default function LearnerDashboard() {
             </tbody>
           </table>
         </div>
+      </Card>
+
+      {/* Traffic Fines */}
+      <Card id="fines" variant="solid" className="p-6 mt-6">
+        <h3 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
+          <AlertTriangle className="w-5 h-5 text-warning-500" /> Traffic Fines
+        </h3>
+        {finesQuery.data?.length ? (
+          <div className="space-y-3">
+            {finesQuery.data.map((f) => (
+              <div key={f.id} className="flex items-center justify-between gap-4 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
+                <div>
+                  <p className="font-semibold text-sm text-slate-900">{f.fine_reason}</p>
+                  <p className="text-xs text-slate-500">{formatDate(f.fine_date)} at {formatTime(f.fine_time)} • {f.vehicle_number}</p>
+                </div>
+                <div className="text-right flex flex-col items-end gap-1">
+                  <span className="font-bold text-warning-600">{formatCurrency(f.fine_amount)}</span>
+                  <Badge variant={f.status === 'paid' ? 'success' : 'warning'} size="sm">{f.status}</Badge>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500 text-center py-4">No traffic fines recorded.</p>
+        )}
       </Card>
     </div>
   );

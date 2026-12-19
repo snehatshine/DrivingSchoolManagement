@@ -1521,6 +1521,101 @@ app.get(
   }
 );
 
+// ===== TRAFFIC FINES =====
+app.post('/api/fines', requireRole('admin', 'office'), (req, res) => {
+  try {
+    const { vehicle_id, fine_date, fine_time, fine_amount, fine_reason } = req.body || {};
+    if (!vehicle_id || !fine_date || !fine_time || fine_amount === undefined || fine_amount === '') {
+      return res.status(400).json({ error: 'vehicle_id, fine_date, fine_time, and fine_amount are required' });
+    }
+
+    const booking = db
+      .prepare(
+        `SELECT * FROM bookings
+         WHERE vehicle_id = ?
+           AND scheduled_date = ?
+           AND scheduled_start_time <= ?
+           AND scheduled_end_time >= ?
+           AND status IN ('scheduled', 'completed')
+         LIMIT 1`
+      )
+      .get(vehicle_id, fine_date, fine_time, fine_time);
+
+    const fineId = makeId('FN');
+    const attributedAuto = booking ? 1 : 0;
+
+    db.prepare(
+      `INSERT INTO fines (id, vehicle_id, learner_id, fine_amount, fine_reason, fine_date, fine_time, status, attributed_auto, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, datetime('now'))`
+    ).run(
+      fineId,
+      vehicle_id,
+      booking?.learner_id || null,
+      Number(fine_amount),
+      fine_reason || 'Traffic violation',
+      fine_date,
+      fine_time,
+      attributedAuto
+    );
+
+    const created = db
+      .prepare(
+        `SELECT f.*, v.vehicle_number, l.full_name as learner_name
+         FROM fines f
+         JOIN vehicles v ON f.vehicle_id = v.id
+         LEFT JOIN learners l ON f.learner_id = l.id
+         WHERE f.id = ?`
+      )
+      .get(fineId);
+
+    res.status(201).json({ ...created, fineId, attributed: Boolean(booking), learnerId: booking?.learner_id || null });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/fines', requireRole('admin', 'office', 'instructor', 'learner', 'parent'), (req, res) => {
+  try {
+    let sql = `
+      SELECT f.*, v.vehicle_number, l.full_name as learner_name
+      FROM fines f
+      JOIN vehicles v ON f.vehicle_id = v.id
+      LEFT JOIN learners l ON f.learner_id = l.id
+      WHERE 1=1
+    `;
+    const params = [];
+    if (req.user.role === 'learner' || req.user.role === 'parent') {
+      sql += ' AND f.learner_id = ?';
+      params.push(req.user.learnerId || null);
+    } else if (req.user.role === 'instructor') {
+      sql += ' AND f.learner_id IN (SELECT learner_id FROM bookings WHERE instructor_id = ?)';
+      params.push(req.user.instructorId || null);
+    }
+    sql += ' ORDER BY f.fine_date DESC, f.fine_time DESC';
+    const data = db.prepare(sql).all(...params).map((f) => ({
+      ...f,
+      attributed_auto: Boolean(f.attributed_auto),
+    }));
+    res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.put('/api/fines/:id/pay', requireRole('admin', 'office', 'learner'), (req, res) => {
+  try {
+    const existing = db.prepare('SELECT * FROM fines WHERE id = ?').get(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Fine not found' });
+    if (req.user.role === 'learner' && existing.learner_id !== req.user.learnerId) {
+      return res.status(403).json({ error: 'Not authorized to pay this fine' });
+    }
+    db.prepare("UPDATE fines SET status = 'paid', paid_date = date('now') WHERE id = ?").run(req.params.id);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ===== HEALTH CHECK =====
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: now() }));
 

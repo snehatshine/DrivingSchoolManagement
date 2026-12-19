@@ -141,6 +141,13 @@ export const healthApi = {
   check: () => api.get('/health').then((r) => r.data),
 };
 
+// ===== FINES API =====
+export const finesApi = {
+  getAll: () => api.get('/fines').then((r) => r.data),
+  create: (data) => api.post('/fines', data).then((r) => r.data),
+  pay: (id) => api.put(`/fines/${id}/pay`).then((r) => r.data),
+};
+
 // Re-export constants for convenience
 export {
   COURSES,

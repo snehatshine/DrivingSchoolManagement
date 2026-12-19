@@ -205,6 +205,23 @@ function createSchema(db) {
       FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE CASCADE
     );
 
+    -- Traffic Fines
+    CREATE TABLE IF NOT EXISTS fines (
+      id TEXT PRIMARY KEY,
+      vehicle_id TEXT NOT NULL,
+      learner_id TEXT,
+      fine_amount REAL NOT NULL,
+      fine_reason TEXT,
+      fine_date TEXT NOT NULL,
+      fine_time TEXT NOT NULL,
+      status TEXT DEFAULT 'pending', -- 'pending', 'paid'
+      attributed_auto INTEGER DEFAULT 0,
+      paid_date TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE,
+      FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE SET NULL
+    );
+
     -- Indexes for common queries
     CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(scheduled_date);
     CREATE INDEX IF NOT EXISTS idx_bookings_instructor ON bookings(instructor_id, scheduled_date);

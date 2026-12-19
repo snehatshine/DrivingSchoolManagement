@@ -173,6 +173,64 @@ export default function ParentDashboard() {
         </Card>
       </div>
 
+      {/* DriveSense Evaluations */}
+      <Card id="drivesense" variant="solid" className="p-6 mb-6">
+        <h2 className="text-lg font-semibold text-slate-900 mb-4 flex items-center gap-2">
+          <Zap className="w-5 h-5 text-warning-500" /> DriveSense Driving Scores
+        </h2>
+        {drivesense?.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {drivesense.slice(0, 3).map((ds) => (
+              <div
+                key={ds.id}
+                className="p-4 bg-slate-50 rounded-xl border border-slate-100"
+              >
+                <div className="flex justify-between items-baseline mb-3">
+                  <span className="text-xs font-medium text-slate-500">
+                    {formatDate(ds.score_date)}
+                  </span>
+                  <Badge
+                    variant={
+                      ds.overall_score >= 75
+                        ? 'success'
+                        : ds.overall_score >= 50
+                        ? 'warning'
+                        : 'danger'
+                    }
+                  >
+                    {ds.overall_score}/100
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-4 gap-2 text-xs">
+                  {[
+                    { label: 'Clutch', value: ds.clutch_score },
+                    { label: 'Brake', value: ds.braking_score },
+                    { label: 'Steer', value: ds.steering_score },
+                    { label: 'Speed', value: ds.speed_score },
+                  ].map((s) => (
+                    <div
+                      key={s.label}
+                      className="text-center p-2 bg-white rounded-lg border border-slate-100"
+                    >
+                      <div className="font-bold text-slate-900">{s.value}</div>
+                      <div className="text-slate-500">{s.label}</div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-2.5">
+                  Harsh brakes: {ds.harsh_braking_count ?? 0} • Sharp turns:{' '}
+                  {ds.sharp_turn_count ?? 0} • Speeding: {ds.speeding_incidents ?? 0}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500 text-center py-6">
+            No DriveSense scores recorded yet for {learner.full_name}.
+          </p>
+        )}
+      </Card>
+
       {/* Lessons History, Licence & Quiz History */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card id="lessons" variant="solid" className="p-6 lg:col-span-2">

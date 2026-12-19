@@ -121,7 +121,7 @@ export default function InstructorDashboard() {
     );
   }
 
-  const { instructor, stats, bookings } = data;
+  const { instructor, stats, bookings, drivesenseScores = [] } = data;
   const quizRecords = quizHistory.data || [];
   const avgQuiz =
     quizRecords.length > 0
@@ -197,6 +197,19 @@ export default function InstructorDashboard() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                  {b.drivesense_score !== null && b.drivesense_score !== undefined && (
+                    <Badge
+                      variant={
+                        b.drivesense_score >= 75
+                          ? 'success'
+                          : b.drivesense_score >= 50
+                          ? 'warning'
+                          : 'danger'
+                      }
+                    >
+                      <Zap className="w-3 h-3" /> {b.drivesense_score}/100
+                    </Badge>
+                  )}
                   <Badge className={getStatusColor(b.status, 'booking')}>{b.status}</Badge>
                   {b.status === 'scheduled' && (
                     <>
@@ -225,6 +238,68 @@ export default function InstructorDashboard() {
                       <Star className="w-4 h-4" /> Log Progress
                     </Button>
                   )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* DriveSense Score Evaluations */}
+      <Card variant="solid" className="p-5 sm:p-6 mb-6">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+            <Zap className="w-5 h-5 text-warning-500" /> Evaluated DriveSense Scores
+          </h2>
+          <span className="text-xs font-medium text-slate-500">
+            Visible to learners &amp; parents
+          </span>
+        </div>
+        {drivesenseScores.length === 0 ? (
+          <p className="text-sm text-slate-500 text-center py-6">
+            No DriveSense evaluations recorded yet. Start a lesson above to evaluate driving performance.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {drivesenseScores.map((ds) => (
+              <div
+                key={ds.id}
+                className="p-4 rounded-xl bg-slate-50 border border-slate-100"
+              >
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <div>
+                    <p className="font-semibold text-sm text-slate-900">{ds.learner_name}</p>
+                    <p className="text-xs text-slate-500">
+                      {ds.course_name} • Lesson #{ds.lesson_number} • {formatDate(ds.score_date)}
+                    </p>
+                  </div>
+                  <Badge
+                    variant={
+                      ds.overall_score >= 75
+                        ? 'success'
+                        : ds.overall_score >= 50
+                        ? 'warning'
+                        : 'danger'
+                    }
+                  >
+                    {ds.overall_score}/100
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-4 gap-2 text-xs">
+                  {[
+                    { label: 'Clutch', value: ds.clutch_score },
+                    { label: 'Brake', value: ds.braking_score },
+                    { label: 'Steer', value: ds.steering_score },
+                    { label: 'Speed', value: ds.speed_score },
+                  ].map((s) => (
+                    <div
+                      key={s.label}
+                      className="text-center p-2 bg-white rounded-lg border border-slate-100"
+                    >
+                      <div className="font-bold text-slate-900">{s.value}</div>
+                      <div className="text-slate-500">{s.label}</div>
+                    </div>
+                  ))}
                 </div>
               </div>
             ))}

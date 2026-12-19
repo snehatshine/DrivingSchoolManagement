@@ -1270,7 +1270,8 @@ app.get('/api/instructor/today', requireRole('instructor', 'admin'), (req, res) 
                l.phone as learner_phone,
                v.vehicle_number,
                v.vehicle_type,
-               c.name as course_name
+               c.name as course_name,
+               (SELECT ds.overall_score FROM drivesense_scores ds WHERE ds.booking_id = b.id ORDER BY ds.created_at DESC LIMIT 1) as drivesense_score
         FROM bookings b
         JOIN learners l ON b.learner_id = l.id
         JOIN vehicles v ON b.vehicle_id = v.id
@@ -1280,6 +1281,22 @@ app.get('/api/instructor/today', requireRole('instructor', 'admin'), (req, res) 
       `)
       .all(instructorId, today)
       .map(serializeBooking);
+
+    const drivesenseScores = db
+      .prepare(`
+        SELECT ds.*,
+               l.full_name as learner_name,
+               b.lesson_number,
+               c.name as course_name
+        FROM drivesense_scores ds
+        JOIN bookings b ON ds.booking_id = b.id
+        JOIN learners l ON ds.learner_id = l.id
+        JOIN courses c ON b.course_id = c.id
+        WHERE b.instructor_id = ?
+        ORDER BY ds.score_date DESC, ds.created_at DESC
+        LIMIT 8
+      `)
+      .all(instructorId);
 
     const hoursToday = bookings.reduce((sum, b) => {
       const [sh, sm] = b.scheduled_start_time.split(':').map(Number);
@@ -1294,7 +1311,7 @@ app.get('/api/instructor/today', requireRole('instructor', 'admin'), (req, res) 
       hours_today: Number(hoursToday.toFixed(1)),
     };
 
-    res.json({ instructor, stats, bookings });
+    res.json({ instructor, stats, bookings, drivesenseScores });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

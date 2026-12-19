@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Zap,
@@ -10,36 +10,77 @@ import {
   X,
   Camera,
   Activity,
+  Calculator,
+  Gauge,
 } from 'lucide-react';
 import { drivesenseApi } from '../../services/api';
 import { useToast } from '../../hooks/useToast';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 
-function calculateLocalFallback(evts) {
+function summarizeEvents(evts) {
   let harshBrake = 0;
   let suddenAccel = 0;
   let sharpTurn = 0;
   let speeding = 0;
+  let maxBrake = 0;
+  let maxAccel = 0;
+  let maxTurn = 0;
+  let maxSpeed = 0;
 
   for (const e of evts) {
-    if ((e.ay ?? 0) < -5) harshBrake += 1;
-    if ((e.ay ?? 0) > 4) suddenAccel += 1;
-    if (Math.abs(e.gz ?? 0) > 150) sharpTurn += 1;
-    if ((e.speed ?? 0) > 40) speeding += 1;
+    const ay = Number(e.ay ?? 0);
+    const gz = Math.abs(Number(e.gz ?? 0));
+    const speed = Number(e.speed ?? 0);
+
+    if (ay < -5) harshBrake += 1;
+    if (ay > 4) suddenAccel += 1;
+    if (gz > 150) sharpTurn += 1;
+    if (speed > 40) speeding += 1;
+
+    if (ay < 0) maxBrake = Math.max(maxBrake, Math.abs(ay));
+    if (ay > 0) maxAccel = Math.max(maxAccel, ay);
+    maxTurn = Math.max(maxTurn, gz);
+    maxSpeed = Math.max(maxSpeed, speed);
   }
 
-  const braking = Math.max(0, 100 - harshBrake * 5);
-  const clutch = Math.max(0, 100 - suddenAccel * 5);
-  const steering = Math.max(0, 100 - sharpTurn * 5);
-  const speed = Math.max(0, 100 - speeding * 5);
+  const durationSec =
+    evts.length > 1
+      ? Math.max(0, (Number(evts[evts.length - 1].t ?? 0) - Number(evts[0].t ?? 0)) / 1000)
+      : 0;
+
+  return {
+    count: evts.length,
+    durationSec,
+    harshBrake,
+    suddenAccel,
+    sharpTurn,
+    speeding,
+    maxBrake,
+    maxAccel,
+    maxTurn,
+    maxSpeed,
+  };
+}
+
+function calculateLocalFallback(evts) {
+  const s = summarizeEvents(evts);
+  const braking = Math.max(0, 100 - s.harshBrake * 5);
+  const clutch = Math.max(0, 100 - s.suddenAccel * 5);
+  const steering = Math.max(0, 100 - s.sharpTurn * 5);
+  const speed = Math.max(0, 100 - s.speeding * 5);
   const overall = Math.round((braking + clutch + steering + speed) / 4);
 
   return {
     overall,
     overall_score: overall,
     breakdown: { clutch, braking, steering, speed },
-    incidents: { harshBrake, suddenAccel, sharpTurn, speeding },
+    incidents: {
+      harshBrake: s.harshBrake,
+      suddenAccel: s.suddenAccel,
+      sharpTurn: s.sharpTurn,
+      speeding: s.speeding,
+    },
   };
 }
 
@@ -54,8 +95,8 @@ export default function DriveSenseModal({
   const bookingId = propBookingId || params.bookingId;
   const { addToast } = useToast();
 
-  const [recording, setRecording] = useState(false);
-  const [review, setReview] = useState(false);
+  // Stage: 'ready' -> 'recording' -> 'review' -> 'scored'
+  const [stage, setStage] = useState('ready');
   const [result, setResult] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
@@ -63,6 +104,7 @@ export default function DriveSenseModal({
   const [events, setEvents] = useState([]);
   const [speechEnabled, setSpeechEnabled] = useState(true);
   const [lastAlert, setLastAlert] = useState(null);
+  const [liveReading, setLiveReading] = useState({ ay: 0, gz: 0, speed: 0 });
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -73,6 +115,8 @@ export default function DriveSenseModal({
   const lastSpeedRef = useRef(0);
   const lastSpokenRef = useRef(0);
   const cleanupRef = useRef(null);
+
+  const recording = stage === 'recording';
 
   const speak = useCallback(
     (text) => {
@@ -109,65 +153,64 @@ export default function DriveSenseModal({
     setCameraActive(false);
   }, []);
 
-  const submitScore = useCallback(
-    async (recordedEvents) => {
-      const payloadEvents = recordedEvents ?? eventsRef.current;
-      if (!payloadEvents.length) {
-        addToast('No sensor data recorded yet — try Simulate Event on desktop.', 'warning');
-        return;
-      }
+  const calculateAndSaveScore = useCallback(async () => {
+    const payloadEvents = eventsRef.current.length ? eventsRef.current : events;
+    if (!payloadEvents.length) {
+      addToast('No sensor data recorded yet — simulate an event or retake.', 'warning');
+      return;
+    }
 
-      setSubmitting(true);
-      try {
-        const payload = {
-          bookingId,
-          events: payloadEvents,
-          ...(propLearnerId ? { learnerId: propLearnerId } : {}),
-        };
-        const data = await drivesenseApi.submitScore(payload);
-        setResult(data);
-        const scoreVal = data.overall_score ?? data.overall ?? 0;
-        addToast(`DriveSense Score saved: ${scoreVal}/100`, 'success');
-        onSaved?.(data);
-      } catch (err) {
-        addToast(err.message || 'Backend unavailable — showing local score', 'warning');
-        setResult(calculateLocalFallback(payloadEvents));
-      } finally {
-        setSubmitting(false);
-      }
-    },
-    [addToast, bookingId, onSaved, propLearnerId]
-  );
+    setSubmitting(true);
+    try {
+      const payload = {
+        bookingId,
+        events: payloadEvents,
+        ...(propLearnerId ? { learnerId: propLearnerId } : {}),
+      };
+      const data = await drivesenseApi.submitScore(payload);
+      setResult(data);
+      setStage('scored');
+      const scoreVal = data.overall_score ?? data.overall ?? 0;
+      addToast(`DriveSense Score saved: ${scoreVal}/100`, 'success');
+      onSaved?.(data);
+    } catch (err) {
+      addToast(err.message || 'Backend unavailable — showing local score', 'warning');
+      setResult(calculateLocalFallback(payloadEvents));
+      setStage('scored');
+    } finally {
+      setSubmitting(false);
+    }
+  }, [addToast, bookingId, events, onSaved, propLearnerId]);
 
   const startRecording = async () => {
     cleanupResources();
     setCameraError(null);
     setResult(null);
-    setReview(false);
     setLastAlert(null);
     setEvents([]);
+    setLiveReading({ ay: 0, gz: 0, speed: 0 });
     eventsRef.current = [];
     bufferRef.current = [];
     lastSpeedRef.current = 0;
     startTimeRef.current = Date.now();
 
-    // 1) Request iOS motion permissions (must be triggered in user gesture)
+    // 1) Request iOS motion permissions inside user gesture
     if (typeof DeviceMotionEvent?.requestPermission === 'function') {
       try {
         await DeviceMotionEvent.requestPermission();
       } catch {
-        // Continue even if denied
+        // Continue with available sensors
       }
     }
     if (typeof DeviceOrientationEvent?.requestPermission === 'function') {
       try {
         await DeviceOrientationEvent.requestPermission();
       } catch {
-        // Continue even if denied
+        // Continue with available sensors
       }
     }
 
-    // 2) Camera preview (dashboard mount)
+    // 2) Live camera footage
     if (navigator.mediaDevices?.getUserMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -187,25 +230,26 @@ export default function DriveSenseModal({
       setCameraError('Camera API unavailable — continuing with sensors only');
     }
 
-    // 3) Motion sensors (accelerometer + gyroscope rotation rate)
+    // 3) Real motion sensors (accelerometer + gyroscope rotation rate)
     const onMotion = (e) => {
       const a = e.accelerationIncludingGravity || {};
       const g = e.rotationRate || {};
-      const ay = a.y || 0;
-      const gz = g.gamma || 0;
+      const ay = Number(a.y || 0);
+      const gz = Number(g.gamma || 0);
       const speed = lastSpeedRef.current || 0;
 
       const ev = {
         t: Date.now() - startTimeRef.current,
-        ax: a.x || 0,
+        ax: Number(a.x || 0),
         ay,
-        az: a.z || 0,
-        gx: g.alpha || 0,
-        gy: g.beta || 0,
+        az: Number(a.z || 0),
+        gx: Number(g.alpha || 0),
+        gy: Number(g.beta || 0),
         gz,
         speed,
       };
       bufferRef.current.push(ev);
+      setLiveReading({ ay, gz, speed });
 
       if (ay < -5) speak('Harsh braking!');
       else if (ay > 4) speak('Sudden acceleration!');
@@ -223,6 +267,7 @@ export default function DriveSenseModal({
           if (bufferRef.current.length) {
             bufferRef.current[bufferRef.current.length - 1].speed = speedKmh;
           }
+          setLiveReading((prev) => ({ ...prev, speed: speedKmh }));
           if (speedKmh > 40) speak('Speeding! Slow down!');
         },
         () => {},
@@ -232,7 +277,7 @@ export default function DriveSenseModal({
 
     window.addEventListener('devicemotion', onMotion);
 
-    // 5) Flush buffer every 1s so live counters update smoothly
+    // 5) Flush buffer every second so live counters stay current
     intervalRef.current = setInterval(() => {
       if (bufferRef.current.length) {
         eventsRef.current = [...eventsRef.current, ...bufferRef.current];
@@ -248,7 +293,7 @@ export default function DriveSenseModal({
       }
     };
 
-    setRecording(true);
+    setStage('recording');
   };
 
   const simulateEvent = () => {
@@ -263,6 +308,7 @@ export default function DriveSenseModal({
     const ev = { t: Date.now() - (startTimeRef.current || Date.now()), ...sample };
     eventsRef.current = [...eventsRef.current, ev];
     setEvents(eventsRef.current);
+    setLiveReading({ ay: ev.ay, gz: ev.gz, speed: ev.speed });
 
     if (ev.ay < -5) speak('Harsh braking!');
     else if (ev.ay > 4) speak('Sudden acceleration!');
@@ -270,46 +316,44 @@ export default function DriveSenseModal({
     else if (ev.speed > 40) speak('Speeding! Slow down!');
   };
 
-  const stopRecording = async () => {
+  // Stop is the ONLY exit from recording; moves to the Review Recorded Data step
+  const stopRecording = () => {
     cleanupResources();
-    setRecording(false);
-
     if (bufferRef.current.length) {
       eventsRef.current = [...eventsRef.current, ...bufferRef.current];
       bufferRef.current = [];
       setEvents(eventsRef.current);
     }
-
-    setReview(true);
-    if (eventsRef.current.length) {
-      await submitScore(eventsRef.current);
-    }
+    setStage('review');
   };
 
   const handleClose = () => {
+    if (stage === 'recording') return;
     cleanupResources();
     if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-    setReview(false);
-    setResult(null);
     onClose?.();
   };
 
-  // Block accidental Escape while actively recording
+  // Block Escape key during recording so window can only close after clicking Stop
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && recording) e.preventDefault();
+      if (e.key === 'Escape' && stage === 'recording') {
+        e.preventDefault();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [recording]);
+  }, [stage]);
 
-  // Ensure camera & sensor cleanup on unmount
+  // Clean up hardware streams on unmount
   useEffect(() => {
     return () => {
       cleanupResources();
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     };
   }, [cleanupResources]);
+
+  const summary = useMemo(() => summarizeEvents(events), [events]);
 
   const overallScore = result ? (result.overall_score ?? result.overall ?? 0) : 0;
   const breakdown = result?.breakdown || {
@@ -340,15 +384,17 @@ export default function DriveSenseModal({
       0,
   };
 
-  // ============================= REVIEW / SCORE =============================
-  if (review) {
+  // ============================= STAGE 3: EVALUATED SCORE =============================
+  if (stage === 'scored' && result) {
     return (
-      <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4 animate-fade-in">
+      <div className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4 animate-fade-in">
         <Card variant="glass-dark" className="p-6 sm:p-8 max-w-md w-full text-white">
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h2 className="text-xl font-bold text-white">Driving Score</h2>
-              {learnerName && <p className="text-xs text-slate-400 mt-0.5">{learnerName}</p>}
+              <h2 className="text-xl font-bold text-white">DriveSense Evaluation</h2>
+              {learnerName && (
+                <p className="text-xs text-slate-400 mt-0.5">{learnerName}</p>
+              )}
             </div>
             <button
               type="button"
@@ -360,102 +406,66 @@ export default function DriveSenseModal({
             </button>
           </div>
 
-          {result ? (
-            <>
-              <div className="text-center mb-6">
-                <div
-                  className="text-5xl font-extrabold mb-1"
-                  style={{
-                    color:
-                      overallScore >= 75
-                        ? '#22c55e'
-                        : overallScore >= 50
-                        ? '#f59e0b'
-                        : '#ef4444',
-                  }}
-                >
-                  {overallScore}/100
-                </div>
-                <p className="text-slate-400 text-sm">Overall Driving Score</p>
-              </div>
-
-              <div className="grid grid-cols-4 gap-2.5 mb-6">
-                {[
-                  { label: 'Clutch', value: breakdown.clutch, color: 'text-purple-400' },
-                  { label: 'Braking', value: breakdown.braking, color: 'text-red-400' },
-                  { label: 'Steering', value: breakdown.steering, color: 'text-amber-400' },
-                  { label: 'Speed', value: breakdown.speed, color: 'text-blue-400' },
-                ].map((s) => (
-                  <div
-                    key={s.label}
-                    className="text-center p-3 bg-slate-800/90 rounded-xl border border-slate-700"
-                  >
-                    <div className={`text-xl font-bold ${s.color}`}>{s.value}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{s.label}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-2 text-sm text-slate-300 mb-6 bg-slate-900/70 p-4 rounded-xl border border-slate-800">
-                <div className="flex justify-between">
-                  <span>Harsh braking</span>
-                  <span className="font-mono text-red-400">{incidents.harshBraking}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Sudden acceleration</span>
-                  <span className="font-mono text-purple-400">{incidents.suddenAccel}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Sharp turns</span>
-                  <span className="font-mono text-amber-400">{incidents.sharpTurn}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Speeding incidents</span>
-                  <span className="font-mono text-blue-400">{incidents.speeding}</span>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="text-center py-6 mb-4">
-              <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto mb-3" />
-              <p className="text-sm text-slate-300">
-                {submitting
-                  ? 'Calculating and saving your DriveSense score...'
-                  : `${events.length} sensor samples captured.`}
-              </p>
-              {!submitting && events.length === 0 && (
-                <p className="text-xs text-slate-500 mt-1">
-                  Tap Simulate Event below or retake on a mobile device.
-                </p>
-              )}
-              {!submitting && (
-                <div className="mt-4 flex justify-center gap-2">
-                  <Button variant="secondary" size="sm" onClick={simulateEvent}>
-                    <Activity className="w-4 h-4" /> Simulate Event
-                  </Button>
-                  {events.length > 0 && (
-                    <Button size="sm" variant="success" onClick={() => submitScore()}>
-                      <CheckCircle2 className="w-4 h-4" /> Save Score ({events.length})
-                    </Button>
-                  )}
-                </div>
-              )}
+          <div className="text-center mb-6">
+            <div
+              className="text-5xl font-extrabold mb-1"
+              style={{
+                color:
+                  overallScore >= 75
+                    ? '#22c55e'
+                    : overallScore >= 50
+                    ? '#f59e0b'
+                    : '#ef4444',
+              }}
+            >
+              {overallScore}/100
             </div>
-          )}
+            <p className="text-slate-400 text-sm">
+              Saved &amp; visible to Instructor, Learner &amp; Parent
+            </p>
+          </div>
+
+          <div className="grid grid-cols-4 gap-2.5 mb-6">
+            {[
+              { label: 'Clutch', value: breakdown.clutch, color: 'text-purple-400' },
+              { label: 'Braking', value: breakdown.braking, color: 'text-red-400' },
+              { label: 'Steering', value: breakdown.steering, color: 'text-amber-400' },
+              { label: 'Speed', value: breakdown.speed, color: 'text-blue-400' },
+            ].map((s) => (
+              <div
+                key={s.label}
+                className="text-center p-3 bg-slate-800/90 rounded-xl border border-slate-700"
+              >
+                <div className={`text-xl font-bold ${s.color}`}>{s.value}</div>
+                <div className="text-[11px] text-slate-400 mt-0.5">{s.label}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-2 text-sm text-slate-300 mb-6 bg-slate-900/70 p-4 rounded-xl border border-slate-800">
+            <div className="flex justify-between">
+              <span>Harsh braking</span>
+              <span className="font-mono text-red-400">{incidents.harshBraking}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Sudden acceleration</span>
+              <span className="font-mono text-purple-400">{incidents.suddenAccel}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Sharp turns</span>
+              <span className="font-mono text-amber-400">{incidents.sharpTurn}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Speeding incidents</span>
+              <span className="font-mono text-blue-400">{incidents.speeding}</span>
+            </div>
+          </div>
 
           <div className="flex gap-3 pt-5 border-t border-slate-700">
             <Button onClick={handleClose} className="flex-1">
               Done
             </Button>
-            <Button
-              variant="secondary"
-              className="flex-1"
-              onClick={() => {
-                setReview(false);
-                setResult(null);
-                startRecording();
-              }}
-            >
+            <Button variant="secondary" className="flex-1" onClick={startRecording}>
               <Zap className="w-4 h-4" /> Retake Lesson
             </Button>
           </div>
@@ -464,13 +474,159 @@ export default function DriveSenseModal({
     );
   }
 
-  // ============================= RECORDING / READY =============================
-  const liveHarshBrakes = events.filter((e) => (e.ay ?? 0) < -5).length;
-  const liveSharpTurns = events.filter((e) => Math.abs(e.gz ?? 0) > 150).length;
+  // ============================= STAGE 2: REVIEW RECORDED DATA =============================
+  if (stage === 'review') {
+    const recentSamples = events.slice(-6).reverse();
+    return (
+      <div className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4 overflow-y-auto animate-fade-in">
+        <Card variant="glass-dark" className="p-6 sm:p-7 max-w-2xl w-full text-white my-4">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                <Gauge className="w-5 h-5 text-primary-400" /> Review Recorded Sensor Data
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {learnerName || bookingId} • {summary.count} samples •{' '}
+                {summary.durationSec.toFixed(1)}s recorded
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleClose}
+              className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+              aria-label="Close review"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
+          {summary.count === 0 ? (
+            <div className="text-center py-8 bg-slate-900/70 rounded-xl border border-slate-800 mb-5">
+              <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto mb-2" />
+              <p className="text-sm text-slate-200 font-medium">No sensor data captured</p>
+              <p className="text-xs text-slate-400 mt-1 mb-4">
+                Add sample events for a laptop demo or retake on a phone with motion sensors.
+              </p>
+              <Button variant="secondary" size="sm" onClick={simulateEvent}>
+                <Activity className="w-4 h-4" /> Simulate Sensor Event
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+                <div className="p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                  <p className="text-xs text-slate-400">Harsh Brakes</p>
+                  <p className="text-xl font-bold text-red-400 mt-0.5">{summary.harshBrake}</p>
+                  <p className="text-[11px] text-slate-500">
+                    Peak {summary.maxBrake.toFixed(1)} m/s²
+                  </p>
+                </div>
+                <div className="p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                  <p className="text-xs text-slate-400">Sudden Accel</p>
+                  <p className="text-xl font-bold text-purple-400 mt-0.5">
+                    {summary.suddenAccel}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Peak {summary.maxAccel.toFixed(1)} m/s²
+                  </p>
+                </div>
+                <div className="p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                  <p className="text-xs text-slate-400">Sharp Turns</p>
+                  <p className="text-xl font-bold text-amber-400 mt-0.5">{summary.sharpTurn}</p>
+                  <p className="text-[11px] text-slate-500">
+                    Peak {summary.maxTurn.toFixed(0)}°/s
+                  </p>
+                </div>
+                <div className="p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                  <p className="text-xs text-slate-400">Speeding</p>
+                  <p className="text-xl font-bold text-blue-400 mt-0.5">{summary.speeding}</p>
+                  <p className="text-[11px] text-slate-500">
+                    Peak {summary.maxSpeed.toFixed(0)} km/h
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-slate-900/70 rounded-xl border border-slate-800 overflow-hidden mb-5">
+                <div className="px-4 py-2 border-b border-slate-800 text-xs font-semibold text-slate-400 flex justify-between">
+                  <span>Recent Recorded Telemetry</span>
+                  <span>Latest {recentSamples.length} of {summary.count}</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="text-slate-500 bg-slate-950/60">
+                      <tr>
+                        <th className="px-3 py-2 text-left">Time</th>
+                        <th className="px-3 py-2 text-right">Accel Y (m/s²)</th>
+                        <th className="px-3 py-2 text-right">Turn gz (°/s)</th>
+                        <th className="px-3 py-2 text-right">Speed (km/h)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/80 font-mono">
+                      {recentSamples.map((e, idx) => (
+                        <tr key={`${e.t}-${idx}`}>
+                          <td className="px-3 py-2 text-slate-400">
+                            {(Number(e.t ?? 0) / 1000).toFixed(1)}s
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right ${
+                              e.ay < -5
+                                ? 'text-red-400 font-bold'
+                                : e.ay > 4
+                                ? 'text-purple-400 font-bold'
+                                : 'text-slate-200'
+                            }`}
+                          >
+                            {Number(e.ay ?? 0).toFixed(2)}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right ${
+                              Math.abs(e.gz ?? 0) > 150
+                                ? 'text-amber-400 font-bold'
+                                : 'text-slate-200'
+                            }`}
+                          >
+                            {Number(e.gz ?? 0).toFixed(1)}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right ${
+                              (e.speed ?? 0) > 40
+                                ? 'text-blue-400 font-bold'
+                                : 'text-slate-200'
+                            }`}
+                          >
+                            {Number(e.speed ?? 0).toFixed(1)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-slate-700">
+            <Button
+              onClick={calculateAndSaveScore}
+              loading={submitting}
+              disabled={summary.count === 0}
+              className="flex-1 bg-success-600 hover:bg-success-700"
+            >
+              <Calculator className="w-4 h-4" /> Calculate &amp; Save Score
+            </Button>
+            <Button variant="secondary" onClick={startRecording} disabled={submitting}>
+              Retake
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  // ============================= STAGE 1: CAMERA + RECORDING =============================
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center p-4">
-      {/* Header */}
+      {/* Header — no Close button while recording; only Stop exits */}
       <div className="absolute top-4 left-4 right-4 flex justify-between items-center px-2 z-10">
         <div className="flex items-center gap-2.5">
           <div
@@ -479,7 +635,7 @@ export default function DriveSenseModal({
             }`}
           />
           <span className="text-sm font-mono text-white">
-            {recording ? 'REC' : 'READY'}
+            {recording ? 'REC • STOP TO EXIT' : 'READY'}
           </span>
           {learnerName && (
             <span className="text-xs text-slate-400 hidden sm:inline">• {learnerName}</span>
@@ -528,7 +684,7 @@ export default function DriveSenseModal({
             </div>
             <h3 className="text-lg font-bold text-white mb-1">Mount Phone on Dashboard</h3>
             <p className="text-sm text-slate-400 max-w-sm">
-              Position camera facing forward. Phone accelerometer, gyroscope, and GPS will monitor driving quality.
+              Position camera facing forward. Once started, this window locks until you click Stop to review recorded sensor data and calculate the score.
             </p>
           </div>
         )}
@@ -541,6 +697,20 @@ export default function DriveSenseModal({
             <p className="text-xs text-slate-500">
               DriveSense will continue using phone sensors only.
             </p>
+          </div>
+        )}
+
+        {recording && (
+          <div className="absolute top-3 left-3 flex flex-wrap gap-2">
+            <span className="px-2.5 py-1 rounded-lg bg-black/70 text-[11px] font-mono text-white border border-white/15">
+              AY: {liveReading.ay.toFixed(1)} m/s²
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-black/70 text-[11px] font-mono text-white border border-white/15">
+              GZ: {liveReading.gz.toFixed(0)}°/s
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-black/70 text-[11px] font-mono text-white border border-white/15">
+              SPD: {liveReading.speed.toFixed(0)} km/h
+            </span>
           </div>
         )}
 
@@ -573,10 +743,9 @@ export default function DriveSenseModal({
             <Button
               onClick={stopRecording}
               size="sm"
-              loading={submitting}
               className="bg-white text-slate-900 hover:bg-slate-200 font-bold"
             >
-              <StopCircle className="w-4 h-4" /> Stop Lesson
+              <StopCircle className="w-4 h-4" /> Stop &amp; Review Data
             </Button>
           </div>
         )}
@@ -584,14 +753,24 @@ export default function DriveSenseModal({
 
       {/* Live mini-metrics while recording */}
       {recording && events.length > 0 && (
-        <div className="mt-4 grid grid-cols-2 gap-3 text-xs w-full max-w-xs">
-          <div className="bg-slate-900 p-3 rounded-xl border border-slate-700 text-center">
-            <div className="text-red-400 font-mono text-lg font-bold">{liveHarshBrakes}</div>
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs w-full max-w-lg">
+          <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-700 text-center">
+            <div className="text-red-400 font-mono text-base font-bold">{summary.harshBrake}</div>
             <div className="text-slate-400">Harsh brakes</div>
           </div>
-          <div className="bg-slate-900 p-3 rounded-xl border border-slate-700 text-center">
-            <div className="text-amber-400 font-mono text-lg font-bold">{liveSharpTurns}</div>
+          <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-700 text-center">
+            <div className="text-purple-400 font-mono text-base font-bold">
+              {summary.suddenAccel}
+            </div>
+            <div className="text-slate-400">Sudden accel</div>
+          </div>
+          <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-700 text-center">
+            <div className="text-amber-400 font-mono text-base font-bold">{summary.sharpTurn}</div>
             <div className="text-slate-400">Sharp turns</div>
+          </div>
+          <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-700 text-center">
+            <div className="text-blue-400 font-mono text-base font-bold">{summary.speeding}</div>
+            <div className="text-slate-400">Speeding</div>
           </div>
         </div>
       )}

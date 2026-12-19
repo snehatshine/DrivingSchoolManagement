@@ -138,12 +138,73 @@ function createSchema(db) {
       FOREIGN KEY (course_id) REFERENCES courses(id)
     );
 
+    -- Progress Logs
+    CREATE TABLE IF NOT EXISTS progress_logs (
+      id TEXT PRIMARY KEY,
+      booking_id TEXT NOT NULL,
+      instructor_id TEXT NOT NULL,
+      skills_practised TEXT, -- JSON array
+      skill_ratings TEXT,    -- JSON object
+      instructor_notes TEXT,
+      log_date TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+      FOREIGN KEY (instructor_id) REFERENCES instructors(id)
+    );
+
+    -- DriveSense Scores
+    CREATE TABLE IF NOT EXISTS drivesense_scores (
+      id TEXT PRIMARY KEY,
+      booking_id TEXT NOT NULL,
+      learner_id TEXT NOT NULL,
+      overall_score INTEGER,
+      clutch_score INTEGER,
+      braking_score INTEGER,
+      steering_score INTEGER,
+      speed_score INTEGER,
+      harsh_braking_count INTEGER DEFAULT 0,
+      sudden_acceleration_count INTEGER DEFAULT 0,
+      sharp_turn_count INTEGER DEFAULT 0,
+      speeding_incidents INTEGER DEFAULT 0,
+      score_date TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
+      FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE CASCADE
+    );
+
+    -- Quiz Records
+    CREATE TABLE IF NOT EXISTS quiz_records (
+      id TEXT PRIMARY KEY,
+      learner_id TEXT NOT NULL,
+      quiz_date TEXT,
+      questions_correct INTEGER,
+      total_questions INTEGER,
+      score_percentage REAL,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE CASCADE
+    );
+
+    -- Licence Events
+    CREATE TABLE IF NOT EXISTS licence_events (
+      id TEXT PRIMARY KEY,
+      learner_id TEXT NOT NULL,
+      event_type TEXT, -- 'learners_licence_issued', 'rto_test_booked', 'rto_test_passed', 'rto_test_failed', 're_test_booked'
+      event_date TEXT,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE CASCADE
+    );
+
     -- Indexes for common queries
     CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(scheduled_date);
     CREATE INDEX IF NOT EXISTS idx_bookings_instructor ON bookings(instructor_id, scheduled_date);
     CREATE INDEX IF NOT EXISTS idx_bookings_vehicle ON bookings(vehicle_id, scheduled_date);
     CREATE INDEX IF NOT EXISTS idx_learners_status ON learners(status);
     CREATE INDEX IF NOT EXISTS idx_payments_learner ON payments(learner_id);
+    CREATE INDEX IF NOT EXISTS idx_progress_booking ON progress_logs(booking_id);
+    CREATE INDEX IF NOT EXISTS idx_drivesense_learner ON drivesense_scores(learner_id);
+    CREATE INDEX IF NOT EXISTS idx_quizzes_learner ON quiz_records(learner_id);
+    CREATE INDEX IF NOT EXISTS idx_licence_events_learner ON licence_events(learner_id);
   `);
 }
 
@@ -211,6 +272,7 @@ function seedDemoData(db) {
     { id: 'B006', learner_id: 'L002', instructor_id: 'I002', vehicle_id: 'V002', course_id: 2, lesson_number: 6, scheduled_date: dateOffset(-1), scheduled_start_time: '16:00', scheduled_end_time: '16:45', status: 'completed', is_extra_lesson: 0, home_pickup: 0, pickup_address: null, created_at: now, updated_at: now },
     { id: 'B007', learner_id: 'L003', instructor_id: 'I001', vehicle_id: 'V001', course_id: 3, lesson_number: 11, scheduled_date: dateOffset(-2), scheduled_start_time: '09:00', scheduled_end_time: '09:45', status: 'completed', is_extra_lesson: 0, home_pickup: 1, pickup_address: '8 Baner Road, Pune', created_at: now, updated_at: now },
     { id: 'B008', learner_id: 'L001', instructor_id: 'I004', vehicle_id: 'V004', course_id: 1, lesson_number: 2, scheduled_date: dateOffset(-3), scheduled_start_time: '07:00', scheduled_end_time: '07:30', status: 'completed', is_extra_lesson: 0, home_pickup: 1, pickup_address: '12 FC Road, Shivajinagar, Pune', created_at: now, updated_at: now },
+    { id: 'B009', learner_id: 'L003', instructor_id: 'I001', vehicle_id: 'V001', course_id: 3, lesson_number: 13, scheduled_date: dateOffset(0), scheduled_start_time: '11:00', scheduled_end_time: '11:45', status: 'scheduled', is_extra_lesson: 0, home_pickup: 1, pickup_address: '8 Baner Road, Pune', created_at: now, updated_at: now },
   ];
 
   const payments = [
@@ -303,6 +365,152 @@ function seedDemoData(db) {
   seedTx();
 }
 
+function seedRoleFeatureData(db) {
+  const now = new Date().toISOString();
+
+  const progressLogs = [
+    {
+      id: 'PR001',
+      booking_id: 'B008',
+      instructor_id: 'I004',
+      skills_practised: JSON.stringify(['braking', 'steering', 'traffic_signs']),
+      skill_ratings: JSON.stringify({ braking: 4, steering: 4, traffic_signs: 5 }),
+      instructor_notes: 'Great balance and confident braking in FC Road traffic. Ready for roundabout drills next.',
+      log_date: dateOffset(-3),
+      created_at: now,
+    },
+    {
+      id: 'PR002',
+      booking_id: 'B006',
+      instructor_id: 'I002',
+      skills_practised: JSON.stringify(['clutch_control', 'hill_start', 'reverse_parking']),
+      skill_ratings: JSON.stringify({ clutch_control: 4, hill_start: 3, reverse_parking: 4 }),
+      instructor_notes: 'Smooth clutch release. Practise hill start bite-point hold for 2 more sessions.',
+      log_date: dateOffset(-1),
+      created_at: now,
+    },
+    {
+      id: 'PR003',
+      booking_id: 'B007',
+      instructor_id: 'I001',
+      skills_practised: JSON.stringify(['lane_changing', 'mirror_usage', 'parallel_parking']),
+      skill_ratings: JSON.stringify({ lane_changing: 5, mirror_usage: 4, parallel_parking: 4 }),
+      instructor_notes: 'Consistent mirror checks and calm lane discipline. Strong RTO test readiness.',
+      log_date: dateOffset(-2),
+      created_at: now,
+    },
+  ];
+
+  const driveSenseScores = [
+    {
+      id: 'DS001',
+      booking_id: 'B008',
+      learner_id: 'L001',
+      overall_score: 84,
+      clutch_score: 85,
+      braking_score: 80,
+      steering_score: 90,
+      speed_score: 80,
+      harsh_braking_count: 4,
+      sudden_acceleration_count: 3,
+      sharp_turn_count: 2,
+      speeding_incidents: 4,
+      score_date: dateOffset(-3),
+      created_at: now,
+    },
+    {
+      id: 'DS002',
+      booking_id: 'B006',
+      learner_id: 'L002',
+      overall_score: 79,
+      clutch_score: 75,
+      braking_score: 80,
+      steering_score: 85,
+      speed_score: 75,
+      harsh_braking_count: 4,
+      sudden_acceleration_count: 5,
+      sharp_turn_count: 3,
+      speeding_incidents: 5,
+      score_date: dateOffset(-1),
+      created_at: now,
+    },
+    {
+      id: 'DS003',
+      booking_id: 'B007',
+      learner_id: 'L003',
+      overall_score: 89,
+      clutch_score: 90,
+      braking_score: 85,
+      steering_score: 90,
+      speed_score: 90,
+      harsh_braking_count: 3,
+      sudden_acceleration_count: 2,
+      sharp_turn_count: 2,
+      speeding_incidents: 2,
+      score_date: dateOffset(-2),
+      created_at: now,
+    },
+  ];
+
+  const quizRecords = [
+    { id: 'Q001', learner_id: 'L001', quiz_date: dateOffset(-6), questions_correct: 8, total_questions: 10, score_percentage: 80, created_at: now },
+    { id: 'Q002', learner_id: 'L001', quiz_date: dateOffset(-3), questions_correct: 9, total_questions: 10, score_percentage: 90, created_at: now },
+    { id: 'Q003', learner_id: 'L001', quiz_date: dateOffset(-1), questions_correct: 7, total_questions: 10, score_percentage: 70, created_at: now },
+    { id: 'Q004', learner_id: 'L002', quiz_date: dateOffset(-4), questions_correct: 8, total_questions: 10, score_percentage: 80, created_at: now },
+  ];
+
+  const licenceEvents = [
+    { id: 'LE001', learner_id: 'L002', event_type: 'learners_licence_issued', event_date: dateOffset(-35), notes: 'LL issued at Pune RTO (MH12)', created_at: now },
+    { id: 'LE002', learner_id: 'L002', event_type: 'rto_test_booked', event_date: dateOffset(5), notes: 'Track slot 10:30 AM at Alandi Road RTO', created_at: now },
+    { id: 'LE003', learner_id: 'L003', event_type: 'learners_licence_issued', event_date: dateOffset(-60), notes: 'LL issued at Pune RTO (MH12)', created_at: now },
+    { id: 'LE004', learner_id: 'L003', event_type: 'rto_test_booked', event_date: dateOffset(3), notes: 'School car MH-12-AB-1234 reserved for test', created_at: now },
+    { id: 'LE005', learner_id: 'L005', event_type: 'learners_licence_issued', event_date: dateOffset(-155), notes: 'Expiring within 30 days — renewal reminder sent', created_at: now },
+  ];
+
+  const insertProgress = db.prepare(`
+    INSERT OR IGNORE INTO progress_logs (
+      id, booking_id, instructor_id, skills_practised, skill_ratings, instructor_notes, log_date, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertDriveSense = db.prepare(`
+    INSERT OR IGNORE INTO drivesense_scores (
+      id, booking_id, learner_id, overall_score, clutch_score, braking_score, steering_score,
+      speed_score, harsh_braking_count, sudden_acceleration_count, sharp_turn_count,
+      speeding_incidents, score_date, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertQuiz = db.prepare(`
+    INSERT OR IGNORE INTO quiz_records (
+      id, learner_id, quiz_date, questions_correct, total_questions, score_percentage, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertLicenceEvent = db.prepare(`
+    INSERT OR IGNORE INTO licence_events (
+      id, learner_id, event_type, event_date, notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  const tx = db.transaction(() => {
+    for (const p of progressLogs) {
+      insertProgress.run(p.id, p.booking_id, p.instructor_id, p.skills_practised, p.skill_ratings, p.instructor_notes, p.log_date, p.created_at);
+    }
+    for (const ds of driveSenseScores) {
+      insertDriveSense.run(
+        ds.id, ds.booking_id, ds.learner_id, ds.overall_score, ds.clutch_score, ds.braking_score,
+        ds.steering_score, ds.speed_score, ds.harsh_braking_count, ds.sudden_acceleration_count,
+        ds.sharp_turn_count, ds.speeding_incidents, ds.score_date, ds.created_at
+      );
+    }
+    for (const q of quizRecords) {
+      insertQuiz.run(q.id, q.learner_id, q.quiz_date, q.questions_correct, q.total_questions, q.score_percentage, q.created_at);
+    }
+    for (const le of licenceEvents) {
+      insertLicenceEvent.run(le.id, le.learner_id, le.event_type, le.event_date, le.notes, le.created_at);
+    }
+  });
+  tx();
+}
+
 function initDatabase(db, { forceSeed = false } = {}) {
   createSchema(db);
   seedCourses(db);
@@ -310,6 +518,13 @@ function initDatabase(db, { forceSeed = false } = {}) {
   const instructorCount = db.prepare('SELECT COUNT(*) as count FROM instructors').get().count;
   if (forceSeed || (learnerCount === 0 && instructorCount === 0)) {
     seedDemoData(db);
+  }
+  const progressCount = db.prepare('SELECT COUNT(*) as count FROM progress_logs').get().count;
+  const dsCount = db.prepare('SELECT COUNT(*) as count FROM drivesense_scores').get().count;
+  const quizCount = db.prepare('SELECT COUNT(*) as count FROM quiz_records').get().count;
+  const leCount = db.prepare('SELECT COUNT(*) as count FROM licence_events').get().count;
+  if (forceSeed || (progressCount === 0 && dsCount === 0 && quizCount === 0 && leCount === 0)) {
+    seedRoleFeatureData(db);
   }
 }
 

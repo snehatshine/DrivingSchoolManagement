@@ -1,0 +1,338 @@
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Calendar, Star, Zap, CheckCircle2 } from 'lucide-react';
+import { instructorApi, progressApi, drivesenseApi, bookingApi } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../hooks/useToast';
+import { formatTime, getStatusColor } from '../../utils/helpers';
+import { SKILLS_LIST } from '../../utils/constants';
+import Card from '../../components/ui/Card';
+import Badge from '../../components/ui/Badge';
+import Button from '../../components/ui/Button';
+import Select from '../../components/ui/Select';
+import Modal from '../../components/ui/Modal';
+import Loader from '../../components/ui/Loader';
+
+export default function InstructorDashboard() {
+  const { user } = useAuth();
+  const { addToast } = useToast();
+  const queryClient = useQueryClient();
+
+  const [progressModal, setProgressModal] = useState(null);
+  const [formData, setFormData] = useState({
+    skills_practised: [],
+    skill_ratings: {},
+    instructor_notes: '',
+  });
+  const [driveSenseResult, setDriveSenseResult] = useState(null);
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['instructorToday'],
+    queryFn: instructorApi.getToday,
+  });
+
+  const createProgress = useMutation({
+    mutationFn: progressApi.create,
+    onSuccess: () => {
+      addToast('Progress log saved!', 'success');
+      queryClient.invalidateQueries({ queryKey: ['instructorToday'] });
+      setProgressModal(null);
+    },
+    onError: (err) => {
+      addToast(err.message || 'Failed to save progress', 'error');
+    },
+  });
+
+  const runDriveSense = useMutation({
+    mutationFn: (booking) =>
+      drivesenseApi.submitScore({
+        booking_id: booking.id,
+        learner_id: booking.learner_id,
+        // Sample simulated sensor stream for quick LAN demo
+        events: [
+          { accel_y: -6.1, gyro_gamma: 60, speed: 32 },
+          { accel_y: 4.5, gyro_gamma: 165, speed: 36 },
+          { accel_y: -2.0, gyro_gamma: 40, speed: 28 },
+          { accel_y: -5.4, gyro_gamma: 30, speed: 34 },
+        ],
+      }),
+    onSuccess: (score) => {
+      setDriveSenseResult(score);
+      addToast(`DriveSense score recorded: ${score.overall_score}/100`, 'success');
+    },
+    onError: (err) => {
+      addToast(err.message || 'Failed to record DriveSense score', 'error');
+    },
+  });
+
+  const markComplete = useMutation({
+    mutationFn: (id) => bookingApi.update(id, { status: 'completed' }),
+    onSuccess: () => {
+      addToast('Lesson marked complete', 'success');
+      queryClient.invalidateQueries({ queryKey: ['instructorToday'] });
+    },
+    onError: (err) => addToast(err.message || 'Failed to complete lesson', 'error'),
+  });
+
+  if (isLoading) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center gap-3">
+        <Loader size="lg" />
+        <span className="text-slate-600 font-medium">Loading your lessons...</span>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-12 text-center text-danger-600 font-medium">
+        Failed to load lessons: {error.message}
+      </div>
+    );
+  }
+
+  const { instructor, stats, bookings } = data;
+
+  const openProgressModal = (booking) => {
+    setProgressModal(booking);
+    setDriveSenseResult(null);
+    setFormData({ skills_practised: [], skill_ratings: {}, instructor_notes: '' });
+  };
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+      <div className="mb-8">
+        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">My Lessons Today</h1>
+        <p className="text-slate-500 text-sm sm:text-base">
+          {instructor?.full_name || user?.name} • Log skill progress and DriveSense scores
+        </p>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        <Card variant="solid" className="p-5">
+          <p className="text-2xl font-bold text-slate-900">{stats.total_today}</p>
+          <p className="text-slate-500 text-sm mt-1">Total Lessons</p>
+        </Card>
+        <Card variant="solid" className="p-5">
+          <p className="text-2xl font-bold text-success-600">{stats.completed}</p>
+          <p className="text-slate-500 text-sm mt-1">Completed</p>
+        </Card>
+        <Card variant="solid" className="p-5">
+          <p className="text-2xl font-bold text-primary-600">{stats.in_progress}</p>
+          <p className="text-slate-500 text-sm mt-1">Scheduled</p>
+        </Card>
+        <Card variant="solid" className="p-5">
+          <p className="text-2xl font-bold text-purple-600">{stats.hours_today.toFixed(1)}h</p>
+          <p className="text-slate-500 text-sm mt-1">Hours Today</p>
+        </Card>
+      </div>
+
+      {/* Lessons List */}
+      <Card variant="solid" className="p-4 sm:p-5">
+        {bookings.length === 0 ? (
+          <div className="text-center py-12 text-slate-500">
+            No lessons scheduled for you today.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {bookings.map((b) => (
+              <div
+                key={b.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-slate-50 rounded-xl border border-slate-100"
+              >
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-xl bg-primary-100 flex items-center justify-center flex-shrink-0">
+                    <Calendar className="w-6 h-6 text-primary-600" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-slate-900">{b.learner_name}</div>
+                    <div className="text-xs sm:text-sm text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                      <span>
+                        {formatTime(b.scheduled_start_time)} – {formatTime(b.scheduled_end_time)}
+                      </span>
+                      <span>•</span>
+                      <span>{b.course_name}</span>
+                      <span>•</span>
+                      <span>{b.vehicle_number}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                  <Badge className={getStatusColor(b.status, 'booking')}>{b.status}</Badge>
+                  {b.status === 'scheduled' && (
+                    <>
+                      <Button onClick={() => openProgressModal(b)} variant="primary" size="sm">
+                        <Zap className="w-4 h-4" /> DriveSense & Log
+                      </Button>
+                      <Button
+                        onClick={() => markComplete.mutate(b.id)}
+                        variant="success"
+                        size="sm"
+                        loading={markComplete.isPending && markComplete.variables === b.id}
+                      >
+                        <CheckCircle2 className="w-4 h-4" /> Complete
+                      </Button>
+                    </>
+                  )}
+                  {b.status !== 'scheduled' && (
+                    <Button onClick={() => openProgressModal(b)} variant="outline" size="sm">
+                      <Star className="w-4 h-4" /> Log Progress
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Progress & DriveSense Modal */}
+      <Modal
+        isOpen={!!progressModal}
+        onClose={() => setProgressModal(null)}
+        title="Log Progress & DriveSense"
+        subtitle={
+          progressModal
+            ? `${progressModal.learner_name} • Lesson #${progressModal.lesson_number} (${progressModal.course_name})`
+            : ''
+        }
+        size="lg"
+      >
+        {progressModal && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createProgress.mutate({
+                ...formData,
+                booking_id: progressModal.id,
+                instructor_id: user?.instructorId || progressModal.instructor_id,
+              });
+            }}
+            className="space-y-5"
+          >
+            {/* Quick DriveSense Score Capture */}
+            <div className="p-4 rounded-xl bg-primary-50 border border-primary-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-primary-900 flex items-center gap-1.5">
+                  <Zap className="w-4 h-4 text-primary-600" /> DriveSense Score Capture
+                </p>
+                <p className="text-xs text-primary-700 mt-0.5">
+                  {driveSenseResult
+                    ? `Saved: Overall ${driveSenseResult.overall_score}/100 (Braking ${driveSenseResult.braking_score}, Clutch ${driveSenseResult.clutch_score}, Steering ${driveSenseResult.steering_score}, Speed ${driveSenseResult.speed_score})`
+                    : 'Run a demo sensor scoring session and save to learner profile.'}
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant={driveSenseResult ? 'success' : 'primary'}
+                loading={runDriveSense.isPending}
+                onClick={() => runDriveSense.mutate(progressModal)}
+              >
+                <Zap className="w-4 h-4" />
+                {driveSenseResult ? 'Score Saved' : 'Record Score'}
+              </Button>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-2">
+                Skills Practised
+              </label>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-44 overflow-y-auto">
+                {SKILLS_LIST.map((skill) => {
+                  const checked = formData.skills_practised.includes(skill);
+                  return (
+                    <label
+                      key={skill}
+                      className={`flex items-center gap-2 cursor-pointer p-2 rounded-lg border text-sm transition-colors ${
+                        checked
+                          ? 'border-primary-300 bg-primary-50 text-primary-900'
+                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setFormData((f) => ({
+                            ...f,
+                            skills_practised: e.target.checked
+                              ? [...f.skills_practised, skill]
+                              : f.skills_practised.filter((s) => s !== skill),
+                            skill_ratings: e.target.checked
+                              ? { ...f.skill_ratings, [skill]: f.skill_ratings[skill] || 3 }
+                              : f.skill_ratings,
+                          }))
+                        }
+                        className="w-4 h-4 text-primary-600 rounded"
+                      />
+                      <span className="capitalize">{skill.replace(/_/g, ' ')}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {formData.skills_practised.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                {formData.skills_practised.map((skill) => (
+                  <Select
+                    key={skill}
+                    label={`${skill.replace(/_/g, ' ')} Rating`}
+                    placeholder={null}
+                    options={[
+                      { value: 1, label: '1/5 - Needs work' },
+                      { value: 2, label: '2/5 - Fair' },
+                      { value: 3, label: '3/5 - Good' },
+                      { value: 4, label: '4/5 - Very Good' },
+                      { value: 5, label: '5/5 - Excellent' },
+                    ]}
+                    value={formData.skill_ratings[skill] || 3}
+                    onChange={(e) =>
+                      setFormData((f) => ({
+                        ...f,
+                        skill_ratings: {
+                          ...f.skill_ratings,
+                          [skill]: parseInt(e.target.value, 10),
+                        },
+                      }))
+                    }
+                  />
+                ))}
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="instructor-notes"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Instructor Notes
+              </label>
+              <textarea
+                id="instructor-notes"
+                rows={3}
+                value={formData.instructor_notes}
+                onChange={(e) =>
+                  setFormData((f) => ({ ...f, instructor_notes: e.target.value }))
+                }
+                placeholder="Notes for the learner and parents..."
+                className="w-full px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-900 placeholder:text-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-3 pt-4 border-t border-slate-200">
+              <Button type="button" variant="ghost" onClick={() => setProgressModal(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={createProgress.isPending}>
+                Save Progress
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
+}

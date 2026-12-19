@@ -1,10 +1,17 @@
 import { createBrowserRouter } from 'react-router-dom';
+import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import Layout from './Layout';
 import Home from './pages/Home';
+import Login from './pages/Login';
 import Enrolment from './pages/Enrolment';
 import Bookings from './pages/Bookings';
 import Learners from './pages/Learners';
 import Dashboard from './pages/Dashboard';
+import AdminDashboard from './pages/admin/AdminDashboard';
+import OfficeDashboard from './pages/office/OfficeDashboard';
+import InstructorDashboard from './pages/instructor/InstructorDashboard';
+import LearnerDashboard from './pages/learner/LearnerDashboard';
+import ParentDashboard from './pages/parent/ParentDashboard';
 import NotFound from './pages/NotFound';
 
 export const router = createBrowserRouter([
@@ -13,10 +20,81 @@ export const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { index: true, element: <Home /> },
-      { path: 'enrolment', element: <Enrolment /> },
-      { path: 'bookings', element: <Bookings /> },
-      { path: 'learners', element: <Learners /> },
-      { path: 'dashboard', element: <Dashboard /> },
+      { path: 'login', element: <Login /> },
+      // Core operational pages (protected)
+      {
+        path: 'enrolment',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'office']}>
+            <Enrolment />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'bookings',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'office']}>
+            <Bookings />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'learners',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'office']}>
+            <Learners />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'dashboard',
+        element: (
+          <ProtectedRoute allowedRoles={['admin']}>
+            <Dashboard />
+          </ProtectedRoute>
+        ),
+      },
+      // Role-specific dashboards
+      {
+        path: 'admin/dashboard',
+        element: (
+          <ProtectedRoute allowedRoles={['admin']}>
+            <AdminDashboard />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'office/bookings',
+        element: (
+          <ProtectedRoute allowedRoles={['admin', 'office']}>
+            <OfficeDashboard />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'instructor/today',
+        element: (
+          <ProtectedRoute allowedRoles={['instructor', 'admin']}>
+            <InstructorDashboard />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'learner/me',
+        element: (
+          <ProtectedRoute allowedRoles={['learner', 'instructor', 'admin']}>
+            <LearnerDashboard />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: 'parent/:learnerId',
+        element: (
+          <ProtectedRoute allowedRoles={['parent', 'admin']}>
+            <ParentDashboard />
+          </ProtectedRoute>
+        ),
+      },
       { path: '*', element: <NotFound /> },
     ],
   },

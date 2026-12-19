@@ -3,6 +3,8 @@ const cors = require('cors');
 const Database = require('./db');
 const { z } = require('zod');
 const { DB_PATH, initDatabase } = require('./init-db');
+const authRoutes = require('./routes/auth');
+const { requireRole } = require('./middleware/auth');
 
 const app = express();
 const db = new Database(DB_PATH);
@@ -923,6 +925,446 @@ app.get('/api/dashboard/vehicle-costs', (req, res) => {
       `)
       .all();
     res.json(data);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== AUTH ROUTES =====
+app.use('/api/auth', authRoutes);
+
+// ===== PROGRESS & DRIVESENSE HELPERS =====
+function safeJsonParse(value, fallback) {
+  if (typeof value !== 'string') return value ?? fallback;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function serializeProgress(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    skills_practised: safeJsonParse(row.skills_practised, []),
+    skill_ratings: safeJsonParse(row.skill_ratings, {}),
+  };
+}
+
+// ===== PROGRESS LOG ENDPOINTS =====
+app.post('/api/progress', requireRole('instructor', 'admin'), (req, res) => {
+  try {
+    const { booking_id, instructor_id, skills_practised, skill_ratings, instructor_notes, log_date } = req.body || {};
+    if (!booking_id) return res.status(400).json({ error: 'booking_id is required' });
+
+    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(booking_id);
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+    const resolvedInstructorId = instructor_id || req.user.instructorId || booking.instructor_id;
+    const id = makeId('PR');
+    const timestamp = now();
+
+    db.prepare(`
+      INSERT INTO progress_logs (
+        id, booking_id, instructor_id, skills_practised, skill_ratings,
+        instructor_notes, log_date, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      booking_id,
+      resolvedInstructorId,
+      JSON.stringify(Array.isArray(skills_practised) ? skills_practised : []),
+      JSON.stringify(skill_ratings && typeof skill_ratings === 'object' ? skill_ratings : {}),
+      instructor_notes || '',
+      log_date || todayDate(),
+      timestamp
+    );
+
+    const created = db.prepare('SELECT * FROM progress_logs WHERE id = ?').get(id);
+    res.status(201).json(serializeProgress(created));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/progress/learner/:learner_id', (req, res) => {
+  try {
+    const rows = db
+      .prepare(`
+        SELECT pl.*, b.scheduled_date, b.lesson_number
+        FROM progress_logs pl
+        JOIN bookings b ON pl.booking_id = b.id
+        WHERE b.learner_id = ?
+        ORDER BY b.scheduled_date DESC, pl.created_at DESC
+      `)
+      .all(req.params.learner_id);
+    res.json(rows.map(serializeProgress));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/progress/lesson/:booking_id', (req, res) => {
+  try {
+    const row = db
+      .prepare('SELECT * FROM progress_logs WHERE booking_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get(req.params.booking_id);
+    res.json(serializeProgress(row));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== DRIVESENSE SCORE ENDPOINT =====
+app.post('/api/drivesense/score', requireRole('instructor', 'learner', 'admin'), (req, res) => {
+  try {
+    const { booking_id, learner_id, events = [] } = req.body || {};
+    if (!booking_id) return res.status(400).json({ error: 'booking_id is required' });
+
+    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(booking_id);
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+    const vehicle = db.prepare('SELECT vehicle_type FROM vehicles WHERE id = ?').get(booking.vehicle_id);
+    const speedLimit = vehicle?.vehicle_type === 'scooter' ? 30 : 40;
+
+    let harshBraking = 0;
+    let suddenAccel = 0;
+    let sharpTurn = 0;
+    let speeding = 0;
+
+    for (const e of Array.isArray(events) ? events : []) {
+      if ((e.accel_y ?? 0) < -5) harshBraking += 1;
+      if ((e.accel_y ?? 0) > 4) suddenAccel += 1;
+      if (Math.abs(e.gyro_gamma ?? e.gyro_z ?? 0) > 150) sharpTurn += 1;
+      if ((e.speed ?? 0) > speedLimit) speeding += 1;
+    }
+
+    const clamp = (n) => Math.max(0, Math.min(100, n));
+    const clutchScore = clamp(100 - suddenAccel * 5);
+    const brakingScore = clamp(100 - harshBraking * 5);
+    const steeringScore = clamp(100 - sharpTurn * 5);
+    const speedScore = clamp(100 - speeding * 5);
+    const overallScore = clamp(Math.round((clutchScore + brakingScore + steeringScore + speedScore) / 4));
+
+    const id = makeId('DS');
+    const resolvedLearnerId = learner_id || booking.learner_id;
+    db.prepare(`
+      INSERT INTO drivesense_scores (
+        id, booking_id, learner_id, overall_score, clutch_score, braking_score,
+        steering_score, speed_score, harsh_braking_count, sudden_acceleration_count,
+        sharp_turn_count, speeding_incidents, score_date, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      booking_id,
+      resolvedLearnerId,
+      overallScore,
+      clutchScore,
+      brakingScore,
+      steeringScore,
+      speedScore,
+      harshBraking,
+      suddenAccel,
+      sharpTurn,
+      speeding,
+      todayDate(),
+      now()
+    );
+
+    const created = db.prepare('SELECT * FROM drivesense_scores WHERE id = ?').get(id);
+    res.status(201).json(created);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ===== ROLE-SPECIFIC AGGREGATE ENDPOINTS =====
+
+// Admin Dashboard
+app.get('/api/admin/dashboard', requireRole('admin'), (req, res) => {
+  try {
+    const enrolledLearners = db
+      .prepare("SELECT COUNT(*) as c FROM learners WHERE status = 'enrolled'")
+      .get().c;
+    const totalLearners = db.prepare('SELECT COUNT(*) as c FROM learners').get().c;
+    const conversionRate = totalLearners > 0 ? Number(((enrolledLearners / totalLearners) * 100).toFixed(1)) : 0;
+
+    const summary = {
+      total_learners: enrolledLearners,
+      total_revenue: db.prepare('SELECT COALESCE(SUM(amount_paid), 0) as t FROM payments').get().t,
+      pending_dues: db.prepare("SELECT COALESCE(SUM(amount_due), 0) as t FROM payments WHERE status != 'paid'").get().t,
+      pass_rate: 78.5,
+      conversion_rate: conversionRate,
+    };
+
+    const income = db
+      .prepare(`
+        SELECT c.name as course_name,
+               COALESCE((SELECT SUM(p.amount_paid) FROM payments p WHERE p.course_id = c.id), 0) as revenue,
+               COALESCE((SELECT COUNT(*) FROM bookings b WHERE b.course_id = c.id AND b.status = 'completed'), 0) as lesson_count
+        FROM courses c
+        ORDER BY c.id
+      `)
+      .all();
+
+    const vehicleCosts = db
+      .prepare(`
+        SELECT vehicle_number,
+               vehicle_type,
+               service_cost_total as service_cost,
+               fuel_cost_total as fuel_cost,
+               (service_cost_total + fuel_cost_total) as total_cost
+        FROM vehicles
+        ORDER BY total_cost DESC
+      `)
+      .all();
+
+    const dues = db
+      .prepare(`
+        SELECT p.*, l.full_name, l.phone, c.name as course_name
+        FROM payments p
+        JOIN learners l ON p.learner_id = l.id
+        JOIN courses c ON p.course_id = c.id
+        WHERE p.status != 'paid'
+        ORDER BY p.amount_due DESC
+        LIMIT 10
+      `)
+      .all()
+      .map(serializePayment);
+
+    const upcomingTests = db
+      .prepare(`
+        SELECT l.id, l.full_name, l.phone, le.event_date, le.notes
+        FROM learners l
+        JOIN licence_events le ON l.id = le.learner_id
+        WHERE le.event_type = 'rto_test_booked'
+          AND le.event_date >= date('now')
+          AND le.event_date <= date('now', '+7 days')
+        ORDER BY le.event_date
+      `)
+      .all();
+
+    const expiringLicences = db
+      .prepare(`
+        SELECT * FROM learners
+        WHERE has_learners_licence = 1
+          AND learners_licence_expiry_date IS NOT NULL
+          AND learners_licence_expiry_date <= date('now', '+30 days')
+          AND learners_licence_expiry_date >= date('now')
+        ORDER BY learners_licence_expiry_date
+      `)
+      .all()
+      .map(serializeLearner);
+
+    const vehicleAlerts = db
+      .prepare(`
+        SELECT * FROM vehicles
+        WHERE (insurance_expiry_date IS NOT NULL AND insurance_expiry_date <= date('now', '+14 days'))
+           OR (next_service_due_date IS NOT NULL AND next_service_due_date <= date('now', '+14 days'))
+           OR status IN ('maintenance', 'broken_down')
+        ORDER BY status DESC, next_service_due_date
+      `)
+      .all()
+      .map(serializeVehicle);
+
+    res.json({ summary, income, vehicleCosts, dues, upcomingTests, expiringLicences, vehicleAlerts });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Office Dashboard
+app.get('/api/office/today', requireRole('office', 'admin'), (req, res) => {
+  try {
+    const today = todayDate();
+    const bookings = db
+      .prepare(`
+        SELECT b.*,
+               l.full_name as learner_name,
+               l.phone as learner_phone,
+               i.full_name as instructor_name,
+               v.vehicle_number,
+               v.vehicle_type,
+               c.name as course_name
+        FROM bookings b
+        JOIN learners l ON b.learner_id = l.id
+        JOIN instructors i ON b.instructor_id = i.id
+        JOIN vehicles v ON b.vehicle_id = v.id
+        JOIN courses c ON b.course_id = c.id
+        WHERE b.scheduled_date = ?
+        ORDER BY b.scheduled_start_time
+      `)
+      .all(today)
+      .map(serializeBooking);
+
+    const stats = {
+      total_today: bookings.length,
+      completed: bookings.filter((b) => b.status === 'completed').length,
+      pending: bookings.filter((b) => b.status === 'scheduled').length,
+      instructors_on_duty: db
+        .prepare("SELECT COUNT(*) as c FROM instructors WHERE status = 'active'")
+        .get().c,
+    };
+
+    res.json({ stats, bookings });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Instructor Dashboard
+app.get('/api/instructor/today', requireRole('instructor', 'admin'), (req, res) => {
+  try {
+    const today = todayDate();
+    const instructorId = req.user.instructorId || req.query.instructor_id || 'I001';
+    const instructor = db.prepare('SELECT * FROM instructors WHERE id = ?').get(instructorId);
+
+    const bookings = db
+      .prepare(`
+        SELECT b.*,
+               l.full_name as learner_name,
+               l.phone as learner_phone,
+               v.vehicle_number,
+               v.vehicle_type,
+               c.name as course_name
+        FROM bookings b
+        JOIN learners l ON b.learner_id = l.id
+        JOIN vehicles v ON b.vehicle_id = v.id
+        JOIN courses c ON b.course_id = c.id
+        WHERE b.instructor_id = ? AND b.scheduled_date = ?
+        ORDER BY b.scheduled_start_time
+      `)
+      .all(instructorId, today)
+      .map(serializeBooking);
+
+    const hoursToday = bookings.reduce((sum, b) => {
+      const [sh, sm] = b.scheduled_start_time.split(':').map(Number);
+      const [eh, em] = b.scheduled_end_time.split(':').map(Number);
+      return sum + (eh * 60 + em - sh * 60 - sm) / 60;
+    }, 0);
+
+    const stats = {
+      total_today: bookings.length,
+      completed: bookings.filter((b) => b.status === 'completed').length,
+      in_progress: bookings.filter((b) => b.status === 'scheduled').length,
+      hours_today: Number(hoursToday.toFixed(1)),
+    };
+
+    res.json({ instructor, stats, bookings });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Helper to build learner progress bundle (shared by learner & parent endpoints)
+function getLearnerBundle(learnerId) {
+  const learner = db.prepare('SELECT * FROM learners WHERE id = ?').get(learnerId);
+  if (!learner) return null;
+
+  const bookings = db
+    .prepare(`
+      SELECT b.*,
+             i.full_name as instructor_name,
+             v.vehicle_number,
+             v.vehicle_type,
+             c.name as course_name
+      FROM bookings b
+      JOIN instructors i ON b.instructor_id = i.id
+      JOIN vehicles v ON b.vehicle_id = v.id
+      JOIN courses c ON b.course_id = c.id
+      WHERE b.learner_id = ?
+      ORDER BY b.scheduled_date, b.scheduled_start_time
+    `)
+    .all(learnerId)
+    .map(serializeBooking);
+
+  const payments = db
+    .prepare('SELECT * FROM payments WHERE learner_id = ? ORDER BY created_at DESC')
+    .all(learnerId)
+    .map(serializePayment);
+
+  const progress = db
+    .prepare(`
+      SELECT pl.*, b.scheduled_date, b.lesson_number
+      FROM progress_logs pl
+      JOIN bookings b ON pl.booking_id = b.id
+      WHERE b.learner_id = ?
+      ORDER BY b.scheduled_date DESC, pl.created_at DESC
+    `)
+    .all(learnerId)
+    .map(serializeProgress);
+
+  const drivesense = db
+    .prepare('SELECT * FROM drivesense_scores WHERE learner_id = ? ORDER BY score_date DESC, created_at DESC LIMIT 5')
+    .all(learnerId);
+
+  const quizzes = db
+    .prepare('SELECT * FROM quiz_records WHERE learner_id = ? ORDER BY quiz_date DESC, created_at DESC LIMIT 5')
+    .all(learnerId);
+
+  const licenceEvents = db
+    .prepare('SELECT * FROM licence_events WHERE learner_id = ? ORDER BY event_date DESC')
+    .all(learnerId);
+
+  const course = learner.enrolled_course_id
+    ? serializeCourse(db.prepare('SELECT * FROM courses WHERE id = ?').get(learner.enrolled_course_id))
+    : null;
+
+  const completedLessons = bookings.filter((b) => b.status === 'completed').length;
+  const progressPercent = course?.lessons
+    ? Math.min(100, Math.round((completedLessons / course.lessons) * 100))
+    : 0;
+
+  const currentNow = new Date();
+  const nextLesson =
+    bookings.find(
+      (b) => b.status === 'scheduled' && new Date(`${b.scheduled_date}T${b.scheduled_start_time}`) >= currentNow
+    ) ||
+    bookings.find((b) => b.status === 'scheduled') ||
+    null;
+
+  const latestLesson =
+    [...bookings].reverse().find((b) => b.status === 'completed') || null;
+
+  return {
+    learner: serializeLearner(learner),
+    nextLesson,
+    latestLesson,
+    completedLessons,
+    progressPercent,
+    course,
+    bookings,
+    payments,
+    progress,
+    drivesense,
+    quizzes,
+    licenceEvents,
+  };
+}
+
+// Learner Dashboard
+app.get('/api/learner/me', requireRole('learner', 'instructor', 'admin'), (req, res) => {
+  try {
+    const learnerId = req.user.learnerId || 'L001';
+    const bundle = getLearnerBundle(learnerId);
+    if (!bundle) return res.status(404).json({ error: 'Learner not found' });
+    res.json(bundle);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Parent Dashboard
+app.get('/api/parent/:learnerId', requireRole('parent', 'admin'), (req, res) => {
+  try {
+    const { learnerId } = req.params;
+    if (req.user.role === 'parent' && req.user.learnerId && req.user.learnerId !== learnerId) {
+      return res.status(403).json({ error: 'Parents can only view their linked learner' });
+    }
+    const bundle = getLearnerBundle(learnerId);
+    if (!bundle) return res.status(404).json({ error: 'Learner not found' });
+    res.json(bundle);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

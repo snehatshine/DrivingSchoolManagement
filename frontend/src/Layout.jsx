@@ -7,13 +7,13 @@ import { AppProvider } from './context/AppContext';
 
 export default function Layout() {
   const location = useLocation();
-  const isHome = location.pathname === '/';
+  const isFullScreen = location.pathname === '/' || location.pathname === '/login';
 
   return (
     <AppProvider>
       <ToastProvider>
         <Navbar />
-        {isHome ? (
+        {isFullScreen ? (
           <main className="min-h-screen">
             <Outlet />
           </main>

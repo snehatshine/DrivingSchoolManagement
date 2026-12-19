@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { getAuthToken } from '../utils/auth';
 
 // Uses VITE_API_BASE when set; otherwise follows the host serving the frontend
 // so LAN access works automatically on any Wi-Fi IP (e.g. http://172.16.191.11:5173 -> :5000/api)
@@ -15,7 +16,16 @@ export const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Surface backend JSON error messages (e.g. 409 conflict / 400 validation) directly on err.message
+// Attach JWT token when signed in
+api.interceptors.request.use((config) => {
+  const token = getAuthToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Surface backend JSON error messages (e.g. 409 conflict / 400 validation / 401 auth) directly on err.message
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -27,8 +37,43 @@ api.interceptors.response.use(
   }
 );
 
+// ===== AUTH API =====
+export const authApi = {
+  login: (email, password) =>
+    api.post('/auth/login', { email, password }).then((r) => r.data),
+  demoLogin: (role) => api.post('/auth/demo-login', { role }).then((r) => r.data),
+  me: () => api.get('/auth/me').then((r) => r.data),
+};
+
+// ===== ROLE DASHBOARD APIs =====
+export const adminApi = {
+  getDashboard: () => api.get('/admin/dashboard').then((r) => r.data),
+};
+
+export const officeApi = {
+  getToday: () => api.get('/office/today').then((r) => r.data),
+};
+
+export const parentApi = {
+  getChild: (learnerId) => api.get(`/parent/${learnerId}`).then((r) => r.data),
+};
+
+// ===== PROGRESS & DRIVESENSE APIs =====
+export const progressApi = {
+  create: (data) => api.post('/progress', data).then((r) => r.data),
+  getByLearner: (learnerId) =>
+    api.get(`/progress/learner/${learnerId}`).then((r) => r.data),
+  getByBooking: (bookingId) =>
+    api.get(`/progress/lesson/${bookingId}`).then((r) => r.data),
+};
+
+export const drivesenseApi = {
+  submitScore: (data) => api.post('/drivesense/score', data).then((r) => r.data),
+};
+
 // ===== LEARNER API =====
 export const learnerApi = {
+  getMe: () => api.get('/learner/me').then((r) => r.data),
   getAll: (params = {}) => api.get('/learners', { params }).then((r) => r.data),
   getById: (id) => api.get(`/learners/${id}`).then((r) => r.data),
   create: (data) => api.post('/learners', data).then((r) => r.data),
@@ -49,6 +94,7 @@ export const bookingApi = {
 
 // ===== INSTRUCTOR API =====
 export const instructorApi = {
+  getToday: () => api.get('/instructor/today').then((r) => r.data),
   getAll: () => api.get('/instructors').then((r) => r.data),
   getPayout: (id) => api.get(`/instructors/${id}/payout`).then((r) => r.data),
 };

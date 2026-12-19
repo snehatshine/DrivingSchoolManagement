@@ -19,6 +19,7 @@ import Button from '../../components/ui/Button';
 import Select from '../../components/ui/Select';
 import Modal from '../../components/ui/Modal';
 import Loader from '../../components/ui/Loader';
+import DriveSenseModal from './DriveSenseModal';
 
 export default function InstructorDashboard() {
   const navigate = useNavigate();
@@ -27,6 +28,7 @@ export default function InstructorDashboard() {
   const queryClient = useQueryClient();
 
   const [progressModal, setProgressModal] = useState(null);
+  const [driveSenseBooking, setDriveSenseBooking] = useState(null);
   const [selectedLearnerId, setSelectedLearnerId] = useState('');
   const [formData, setFormData] = useState({
     skills_practised: [],
@@ -199,7 +201,7 @@ export default function InstructorDashboard() {
                   {b.status === 'scheduled' && (
                     <>
                       <Button
-                        onClick={() => navigate(`/instructor/drivesense/${b.id}`)}
+                        onClick={() => setDriveSenseBooking(b)}
                         variant="primary"
                         size="sm"
                       >
@@ -437,6 +439,17 @@ export default function InstructorDashboard() {
           </form>
         )}
       </Modal>
+
+      {/* DriveSense Camera + Sensors Modal */}
+      {driveSenseBooking && (
+        <DriveSenseModal
+          bookingId={driveSenseBooking.id}
+          learnerId={driveSenseBooking.learner_id}
+          learnerName={driveSenseBooking.learner_name}
+          onSaved={() => queryClient.invalidateQueries({ queryKey: ['instructorToday'] })}
+          onClose={() => setDriveSenseBooking(null)}
+        />
+      )}
     </div>
   );
 }

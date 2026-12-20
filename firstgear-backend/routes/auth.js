@@ -17,6 +17,32 @@ router.post('/login', async (req, res) => {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
+    const db = req.app.locals.db;
+
+    // 1. Check real users table first (supports auto-created learner & parent accounts)
+    if (db) {
+      const dbUser = db
+        .prepare('SELECT * FROM users WHERE LOWER(email) = ?')
+        .get(normalizedEmail);
+      if (dbUser) {
+        const valid = await bcrypt.compare(String(password), dbUser.password_hash);
+        if (!valid) {
+          return res.status(401).json({ error: 'Invalid credentials' });
+        }
+        const payload = sanitizeUser({
+          id: dbUser.id,
+          name: dbUser.name,
+          role: dbUser.role,
+          email: dbUser.email,
+          learnerId: dbUser.learner_id || undefined,
+          instructorId: dbUser.instructor_id || undefined,
+        });
+        const token = generateToken(payload);
+        return res.json({ user: payload, token });
+      }
+    }
+
+    // 2. Fallback to demo users
     const userEntry = Object.entries(DEMO_USERS).find(
       ([, u]) => u.email.toLowerCase() === normalizedEmail
     );

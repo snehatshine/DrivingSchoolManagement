@@ -17,13 +17,14 @@ export function hasRole(...roles) {
   return Boolean(user && roles.includes(user.role));
 }
 
-export function getDashboardRoute(role) {
+export function getDashboardRoute(role, user = null) {
+  const effectiveUser = user || getAuthUser();
   const routes = {
     admin: '/admin/dashboard',
     office: '/office/bookings',
     instructor: '/instructor/today',
     learner: '/learner/me',
-    parent: '/parent/L001',
+    parent: `/parent/${effectiveUser?.learnerId || 'L001'}`,
   };
   return routes[role] || '/';
 }

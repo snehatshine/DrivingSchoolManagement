@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const bcrypt = require('bcryptjs');
 const Database = require('./db');
 const { z } = require('zod');
 const { DB_PATH, initDatabase } = require('./init-db');
@@ -10,6 +11,7 @@ const app = express();
 const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+app.locals.db = db;
 
 // Ensure schema and initial seed data exist (safe for existing databases)
 initDatabase(db, { forceSeed: false });
@@ -167,6 +169,9 @@ const learnerFields = {
   enrolled_course_id: z.coerce.number().int().nullable().optional(),
   status: z.enum(['enquiry', 'trial', 'enrolled', 'completed', 'dropped']).optional(),
   enrolment_date: optionalString,
+  login_password: z.string().min(4).nullable().optional().or(z.literal('')),
+  parent_email: z.string().email().nullable().optional().or(z.literal('')),
+  parent_password: z.string().min(4).nullable().optional().or(z.literal('')),
 };
 
 const learnerCreateSchema = z
@@ -313,8 +318,65 @@ app.post('/api/learners', requireRole('admin', 'office'), (req, res) => {
       timestamp
     );
 
+    // Auto-create learner and optional parent login accounts inside `users`
+    const credentials = { learner: null, parent: null };
+    const last4 = data.phone.trim().slice(-4);
+    const learnerEmail = data.email ? data.email.trim().toLowerCase() : null;
+    const parentEmail = data.parent_email ? data.parent_email.trim().toLowerCase() : null;
+
+    const insertUser = db.prepare(`
+      INSERT INTO users (id, name, email, password_hash, role, learner_id, instructor_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, NULL, ?)
+    `);
+
+    if (learnerEmail) {
+      const existingLearnerUser = db
+        .prepare('SELECT id FROM users WHERE LOWER(email) = ?')
+        .get(learnerEmail);
+      if (!existingLearnerUser) {
+        const plainPassword =
+          data.login_password && data.login_password.trim()
+            ? data.login_password.trim()
+            : `firstgear@${last4}`;
+        const passwordHash = bcrypt.hashSync(plainPassword, 10);
+        insertUser.run(
+          makeId('U'),
+          data.full_name.trim(),
+          learnerEmail,
+          passwordHash,
+          'learner',
+          id,
+          timestamp
+        );
+        credentials.learner = { email: learnerEmail, password: plainPassword };
+      }
+    }
+
+    if (parentEmail && parentEmail !== learnerEmail) {
+      const existingParentUser = db
+        .prepare('SELECT id FROM users WHERE LOWER(email) = ?')
+        .get(parentEmail);
+      if (!existingParentUser) {
+        const plainParentPassword =
+          data.parent_password && data.parent_password.trim()
+            ? data.parent_password.trim()
+            : `parent@${last4}`;
+        const parentHash = bcrypt.hashSync(plainParentPassword, 10);
+        insertUser.run(
+          makeId('UP'),
+          `${data.full_name.trim()} (Parent)`,
+          parentEmail,
+          parentHash,
+          'parent',
+          id,
+          timestamp
+        );
+        credentials.parent = { email: parentEmail, password: plainParentPassword };
+      }
+    }
+
     const learner = db.prepare('SELECT * FROM learners WHERE id = ?').get(id);
-    res.status(201).json(serializeLearner(learner));
+    res.status(201).json({ ...serializeLearner(learner), credentials });
   } catch (err) {
     if (err.name === 'ZodError') return res.status(400).json(formatZodError(err));
     if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {

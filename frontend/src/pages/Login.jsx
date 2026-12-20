@@ -43,7 +43,7 @@ export default function Login() {
     if (requestedFrom && requestedFrom !== '/' && requestedFrom !== '/login') {
       return requestedFrom;
     }
-    return getDashboardRoute(user.role);
+    return getDashboardRoute(user.role, user);
   };
 
   const handleSubmit = async (e) => {
@@ -66,7 +66,7 @@ export default function Login() {
     try {
       const user = await demoLogin(role);
       addToast(`Logged in as ${user.name} (${role})`, 'success');
-      navigate(getDashboardRoute(user.role), { replace: true });
+      navigate(getDashboardRoute(user.role, user), { replace: true });
     } catch (err) {
       addToast(err.message || 'Demo login failed', 'error');
     } finally {

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Car,
@@ -11,7 +12,153 @@ import {
 } from 'lucide-react';
 import FeatureCard from '../components/common/FeatureCard';
 import Footer from '../components/layout/Footer';
-import Button from '../components/ui/Button';
+
+function WaterRippleOverlay() {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId;
+    let width = (canvas.width = window.innerWidth);
+    let height = (canvas.height = window.innerHeight);
+
+    const ripples = [];
+    const wake = [];
+    let lastX = null;
+    let lastY = null;
+    let lastSpawn = 0;
+
+    const handleResize = () => {
+      width = canvas.width = window.innerWidth;
+      height = canvas.height = window.innerHeight;
+    };
+
+    const spawnRipple = (x, y, strength = 1) => {
+      ripples.push({
+        x,
+        y,
+        r: 4,
+        maxR: 65 + strength * 45,
+        speed: 1.4 + strength * 0.9,
+        alpha: Math.min(0.45, 0.25 + strength * 0.15),
+        lineWidth: 1.5 + strength * 0.8,
+      });
+    };
+
+    const handleMove = (e) => {
+      const x = e.clientX;
+      const y = e.clientY;
+      const now = performance.now();
+
+      if (lastX !== null && lastY !== null) {
+        const dist = Math.hypot(x - lastX, y - lastY);
+        wake.push({ x, y, r: Math.min(28, 10 + dist * 0.35), alpha: 0.22 });
+        if (now - lastSpawn > 38 && dist > 6) {
+          spawnRipple(x, y, Math.min(1.4, dist / 28));
+          lastSpawn = now;
+        }
+      } else {
+        spawnRipple(x, y, 0.8);
+      }
+
+      lastX = x;
+      lastY = y;
+    };
+
+    const handleClick = (e) => {
+      spawnRipple(e.clientX, e.clientY, 1.5);
+      setTimeout(() => spawnRipple(e.clientX, e.clientY, 1.1), 110);
+    };
+
+    const render = () => {
+      ctx.clearRect(0, 0, width, height);
+
+      // Soft surface drag wake
+      for (let i = wake.length - 1; i >= 0; i--) {
+        const w = wake[i];
+        w.r += 0.65;
+        w.alpha *= 0.92;
+        if (w.alpha < 0.01) {
+          wake.splice(i, 1);
+          continue;
+        }
+        const grad = ctx.createRadialGradient(w.x, w.y, 0, w.x, w.y, w.r);
+        grad.addColorStop(0, `rgba(186, 230, 253, ${w.alpha})`);
+        grad.addColorStop(0.55, `rgba(125, 211, 252, ${w.alpha * 0.35})`);
+        grad.addColorStop(1, 'rgba(125, 211, 252, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Concentric water ripples
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        rp.r += rp.speed;
+        const progress = rp.r / rp.maxR;
+        const fade = Math.max(0, rp.alpha * (1 - progress));
+        if (progress >= 1 || fade < 0.008) {
+          ripples.splice(i, 1);
+          continue;
+        }
+
+        ctx.strokeStyle = `rgba(224, 242, 254, ${fade})`;
+        ctx.lineWidth = Math.max(0.5, rp.lineWidth * (1 - progress * 0.6));
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner refraction ring
+        if (rp.r > 14) {
+          ctx.strokeStyle = `rgba(165, 180, 252, ${fade * 0.5})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y, rp.r - 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      rafId = requestAnimationFrame(render);
+    };
+
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('mousemove', handleMove, { passive: true });
+    window.addEventListener('click', handleClick, { passive: true });
+    render();
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('click', handleClick);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="fixed inset-0 z-[5] pointer-events-none"
+    />
+  );
+}
+
+const crystalBtnPrimary =
+  'group relative inline-flex items-center justify-center gap-2.5 px-8 py-3.5 text-lg font-semibold text-white rounded-2xl overflow-hidden ' +
+  'bg-gradient-to-br from-sky-400/35 via-blue-500/30 to-indigo-500/35 backdrop-blur-xl ' +
+  'border border-white/45 shadow-[0_8px_32px_rgba(56,189,248,0.28),inset_0_1px_1px_rgba(255,255,255,0.65),inset_0_-1px_1px_rgba(255,255,255,0.15)] ' +
+  'transition-all duration-300 hover:-translate-y-0.5 hover:border-white/75 hover:shadow-[0_12px_40px_rgba(56,189,248,0.45),inset_0_1px_2px_rgba(255,255,255,0.9)] active:scale-[0.98]';
+
+const crystalBtnSecondary =
+  'group relative inline-flex items-center justify-center gap-2.5 px-8 py-3.5 text-lg font-semibold text-white/95 rounded-2xl overflow-hidden ' +
+  'bg-white/10 backdrop-blur-xl border border-white/35 ' +
+  'shadow-[0_8px_28px_rgba(15,23,42,0.35),inset_0_1px_1px_rgba(255,255,255,0.5)] ' +
+  'transition-all duration-300 hover:-translate-y-0.5 hover:bg-white/20 hover:border-white/60 hover:shadow-[0_12px_36px_rgba(186,230,253,0.28),inset_0_1px_2px_rgba(255,255,255,0.75)] active:scale-[0.98]';
 
 const features = [
   {
@@ -67,6 +214,9 @@ export default function Home() {
       {/* Animated gradient background */}
       <div className="animated-gradient-bg fixed inset-0 z-0" />
 
+      {/* Interactive water surface ripple overlay (home page only) */}
+      <WaterRippleOverlay />
+
       {/* Floating orbs for liquid glass depth */}
       <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none">
         <div className="absolute -top-40 -right-40 w-96 h-96 rounded-full bg-primary-500/20 blur-3xl animate-pulse" />
@@ -111,15 +261,15 @@ export default function Home() {
               className="flex flex-col sm:flex-row items-center justify-center gap-4 animate-slide-up"
               style={{ animationDelay: '300ms' }}
             >
-              <Link to="/enrolment">
-                <Button size="xl">
-                  <Car className="w-5 h-5" /> Start Enrolment
-                </Button>
+              <Link to="/enrolment" className={crystalBtnPrimary}>
+                <span className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/25 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
+                <Car className="w-5 h-5 relative z-10" />
+                <span className="relative z-10">Start Enrolment</span>
               </Link>
-              <Link to="/bookings">
-                <Button variant="secondary" size="xl">
-                  <Calendar className="w-5 h-5" /> View Bookings
-                </Button>
+              <Link to="/bookings" className={crystalBtnSecondary}>
+                <span className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
+                <Calendar className="w-5 h-5 relative z-10" />
+                <span className="relative z-10">View Bookings</span>
               </Link>
             </div>
           </div>
@@ -181,15 +331,15 @@ export default function Home() {
               Replace WhatsApp chats, whiteboards, and paper files with one streamlined platform.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-              <Link to="/enrolment">
-                <Button size="xl">
-                  <ArrowRight className="w-5 h-5" /> Get Started
-                </Button>
+              <Link to="/enrolment" className={crystalBtnPrimary}>
+                <span className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/25 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
+                <ArrowRight className="w-5 h-5 relative z-10" />
+                <span className="relative z-10">Get Started</span>
               </Link>
-              <Link to="/dashboard">
-                <Button variant="secondary" size="xl">
-                  <PlayCircle className="w-5 h-5" /> Owner Dashboard
-                </Button>
+              <Link to="/dashboard" className={crystalBtnSecondary}>
+                <span className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/20 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
+                <PlayCircle className="w-5 h-5 relative z-10" />
+                <span className="relative z-10">Owner Dashboard</span>
               </Link>
             </div>
           </div>

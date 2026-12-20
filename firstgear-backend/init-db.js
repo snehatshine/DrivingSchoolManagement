@@ -225,6 +225,20 @@ function createSchema(db) {
       FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE SET NULL
     );
 
+    -- Users (Auth accounts for all roles including auto-created learners & parents)
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      role TEXT CHECK (role IN ('admin', 'office', 'instructor', 'learner', 'parent')) NOT NULL,
+      learner_id TEXT,
+      instructor_id TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (learner_id) REFERENCES learners(id) ON DELETE CASCADE,
+      FOREIGN KEY (instructor_id) REFERENCES instructors(id) ON DELETE SET NULL
+    );
+
     -- Indexes for common queries
     CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(scheduled_date);
     CREATE INDEX IF NOT EXISTS idx_bookings_instructor ON bookings(instructor_id, scheduled_date);
@@ -235,6 +249,7 @@ function createSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_drivesense_learner ON drivesense_scores(learner_id);
     CREATE INDEX IF NOT EXISTS idx_quizzes_learner ON quiz_records(learner_id);
     CREATE INDEX IF NOT EXISTS idx_licence_events_learner ON licence_events(learner_id);
+    CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
   `);
 }
 
@@ -637,6 +652,29 @@ function seedQuizQuestions(db) {
   tx();
 }
 
+function seedUsers(db) {
+  const bcrypt = require('bcryptjs');
+  const hash = bcrypt.hashSync('demo123', 10);
+  const now = new Date().toISOString();
+  const demoUsers = [
+    { id: 'U001', name: 'Owner', email: 'owner@firstgear.com', password_hash: hash, role: 'admin', learner_id: null, instructor_id: null },
+    { id: 'U002', name: 'Office Staff', email: 'office@firstgear.com', password_hash: hash, role: 'office', learner_id: null, instructor_id: null },
+    { id: 'I001', name: 'Rajesh Kadam', email: 'rajesh@firstgear.com', password_hash: hash, role: 'instructor', learner_id: null, instructor_id: 'I001' },
+    { id: 'L001', name: 'Aarav Patil', email: 'aarav@example.com', password_hash: hash, role: 'learner', learner_id: 'L001', instructor_id: null },
+    { id: 'P_L001', name: 'Aarav Patil (Parent)', email: 'parent@example.com', password_hash: hash, role: 'parent', learner_id: 'L001', instructor_id: null },
+  ];
+  const insert = db.prepare(`
+    INSERT OR IGNORE INTO users (id, name, email, password_hash, role, learner_id, instructor_id, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const tx = db.transaction(() => {
+    for (const u of demoUsers) {
+      insert.run(u.id, u.name, u.email, u.password_hash, u.role, u.learner_id, u.instructor_id, now);
+    }
+  });
+  tx();
+}
+
 function initDatabase(db, { forceSeed = false } = {}) {
   createSchema(db);
   seedCourses(db);
@@ -648,6 +686,10 @@ function initDatabase(db, { forceSeed = false } = {}) {
   const instructorCount = db.prepare('SELECT COUNT(*) as count FROM instructors').get().count;
   if (forceSeed || (learnerCount === 0 && instructorCount === 0)) {
     seedDemoData(db);
+  }
+  const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
+  if (forceSeed || userCount === 0) {
+    seedUsers(db);
   }
   const progressCount = db.prepare('SELECT COUNT(*) as count FROM progress_logs').get().count;
   const dsCount = db.prepare('SELECT COUNT(*) as count FROM drivesense_scores').get().count;
